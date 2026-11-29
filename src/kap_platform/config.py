@@ -104,6 +104,14 @@ class Settings(BaseSettings):
     eval_judge_api_key: str = ""
     eval_judge_timeout_s: float = 180.0
 
+    # Search indexes and the MCP endpoint KAP calls (/mcp/t/{tenant})
+    mcp_token: str = ""  # bearer token KAP sends to the platform's MCP endpoint; empty = endpoint refuses every call
+    search_embed_url: str = ""  # origin of an OpenAI-compatible embedding server; empty = keyword search only
+    search_embed_model: str = ""  # empty = the first model the server lists
+    search_embed_api_key: str = ""
+    search_embed_chars: int = 2000  # text embedded per row
+    search_max_rows: int = 50000  # rows per index (vectors are ranked in memory)
+
     def tenants(self) -> list[Tenant]:
         return load_tenants(self.tenants_file)
 

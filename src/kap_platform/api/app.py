@@ -12,6 +12,8 @@ Conventions follow KAP so the console sees one platform: pages as
   *    /api/t/{tenant_id}/pg-sources|pg-datasets|pg-exports  PostgreSQL data source (pgsource/api.py)
   *    /api/t/{tenant_id}/eval-sets|eval-runs              evaluations (evals/api.py)
   *    /api/t/{tenant_id}/workflows|workflow-runs          workflows (workflows/api.py)
+  *    /api/t/{tenant_id}/search-indexes|search-runs|search-mcp  search indexes (search/api.py)
+  POST /mcp/t/{tenant_id}                                 MCP tools for KAP agents (search/mcp.py; its own bearer token)
 
 Console auth in slice 1 is a static bearer key (PLATFORM_API_KEYS); it is
 replaced by the platform's own users, groups and grants in a later slice.
@@ -31,6 +33,8 @@ from pydantic import BaseModel
 from .. import queue, store
 from ..evals import api as eval_api
 from ..pgsource import api as pg_api
+from ..search import api as search_api
+from ..search import mcp as search_mcp
 from ..workflows import api as wf_api
 from . import kap_proxy
 from ..config import Settings
@@ -167,6 +171,10 @@ def create_api(settings: Settings, pool_factory=None, kap_factory=None) -> FastA
 
     # ------------------------------------------------------------ workflows
     wf_api.register(app, settings, require_key, _err)
+
+    # ------------------------------------------------------------ search indexes and the MCP endpoint for KAP
+    search_api.register(app, settings, require_key, _err)
+    search_mcp.register(app, settings)
 
     # ------------------------------------------------------------ traces
     @app.get("/api/traces",dependencies=[Depends(require_key)])

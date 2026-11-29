@@ -102,7 +102,7 @@ class PgStore:
         try:
             status = await self.pool.execute("delete from pg_source where tenant_id = $1 and id = $2", tenant_id, source_id)
         except asyncpg.ForeignKeyViolationError as exc:
-            raise InUse("Datasets use this source; delete them first.") from exc
+            raise InUse("Datasets or search indexes use this source; delete them first.") from exc
         return status.endswith(" 1")
 
     async def count_datasets(self, tenant_id: str, source_id: str) -> int:

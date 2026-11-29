@@ -8,6 +8,7 @@ Job kinds (slice 1):
   pg_export_watch  {run_id}                            — follow KAP's pipeline job for that export (re-enqueued every ~10 s)
   eval_watch       {run_id}                            — one tick of an evaluation run (evals/runner.py, re-enqueued every ~5 s)
   wf_tick          {run_id}                            — one tick of a workflow run (workflows/runner.py)
+  search_build     {run_id}                            — build / refresh a search index (search/runner.py)
 
 The scheduler tick (every sync_interval_s) also starts scheduled PostgreSQL exports
 and scheduled / new-data evaluation runs (evals/schedule.py).
@@ -29,6 +30,7 @@ from .kap.client import KapClient, KapError
 from .evals import runner as eval_runner
 from .evals import schedule as eval_schedule
 from .pgsource import export as pg_export
+from .search import runner as search_runner
 from .workflows import runner as wf_runner
 from .traces.correlate import link_job
 
@@ -113,6 +115,7 @@ HANDLERS: dict[str, Handler] = {
     "pg_export_watch": pg_export.handle_pg_export_watch,
     "eval_watch": eval_runner.handle_eval_watch,
     "wf_tick": wf_runner.handle_wf_tick,
+    "search_build": search_runner.handle_search_build,
 }
 
 
@@ -158,6 +161,11 @@ class Worker:
                     await pg_export.schedule_tick(self.pool, self.settings)
                 except Exception:
                     log.exception("scheduled PostgreSQL exports could not be started")
+            if "search_build" in self.handlers:
+                try:
+                    await search_runner.schedule_tick(self.pool, self.settings)
+                except Exception:
+                    log.exception("scheduled search index refreshes could not be started")
             if "eval_watch" in self.handlers:
                 try:
                     await eval_schedule.schedule_tick(self.pool, self.kap, self.settings)
