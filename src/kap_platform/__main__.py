@@ -1,4 +1,4 @@
-"""Entry point: python -m kap_platform <migrate|api|gateway|worker>."""
+"""Entry point: python -m kap_platform <migrate|api|gateway|worker|s3-upload|s3-copy|s3-ls>."""
 from __future__ import annotations
 
 import argparse
@@ -64,6 +64,18 @@ def main() -> None:
     p_gw.add_argument("--port", type=int, default=8090)
     p_wk = sub.add_parser("worker", help="run the job worker")
     p_wk.add_argument("--concurrency", type=int, default=4)
+    p_up = sub.add_parser("s3-upload", help="upload a local folder to S3 (keys keep relative paths)")
+    p_up.add_argument("local")
+    p_up.add_argument("bucket")
+    p_up.add_argument("--prefix", default="")
+    p_cp = sub.add_parser("s3-copy", help="copy every object under a prefix to another bucket/prefix")
+    p_cp.add_argument("bucket")
+    p_cp.add_argument("prefix")
+    p_cp.add_argument("to_bucket")
+    p_cp.add_argument("to_prefix")
+    p_ls = sub.add_parser("s3-ls", help="list objects of a bucket")
+    p_ls.add_argument("bucket")
+    p_ls.add_argument("--prefix", default="")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -84,6 +96,18 @@ def main() -> None:
         uvicorn.run(_gateway_app(), host=args.host, port=args.port, proxy_headers=False)
     elif args.cmd == "worker":
         asyncio.run(_run_worker(args.concurrency))
+    elif args.cmd == "s3-upload":
+        from .s3tool import upload
+
+        upload(settings, args.local, args.bucket, args.prefix)
+    elif args.cmd == "s3-copy":
+        from .s3tool import copy
+
+        copy(settings, args.bucket, args.prefix, args.to_bucket, args.to_prefix)
+    elif args.cmd == "s3-ls":
+        from .s3tool import ls
+
+        ls(settings, args.bucket, args.prefix)
 
 
 if __name__ == "__main__":
