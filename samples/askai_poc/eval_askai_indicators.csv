@@ -1,0 +1,8 @@
+question,expected,must_include,must_not_include,tags
+"What is the latest inflation rate?","The latest inflation rate is 2.62%, for April 2026.","2.62;April 2026","I don't know",inflation
+"What was inflation in Q1 2026?","Inflation in Q1 2026 was 2.98%.","2.98","I don't know",inflation;quarterly
+"How are exports outside oil and gas doing?","Non-hydrocarbon exports were 32.04% of total exports in 2019, against a target of 50%.","32.04;50","I don't know",exports;target;reworded
+"What was the share of non-hydrocarbon exports in 2019, and what was the target?","In 2019 non-hydrocarbon exports were 32.04% of total exports, against a target of 50%.","32.04;50","I don't know",exports;target
+"ما هو معدل التضخم الأخير؟","معدل التضخم الأخير هو 2.62% لشهر أبريل 2026.","2.62","",inflation;arabic
+"كيف هو أداء الصادرات غير الهيدروكربونية؟","بلغت الصادرات غير الهيدروكربونية 32.04% من إجمالي الصادرات في 2019، مقابل هدف 50%.","32.04;50","",exports;target;arabic
+"What was the unemployment rate in 1950?","There is no data for 1950: the answer says it could not find or confirm the figure and gives no number.","could not confirm|no data|not available|not found","",no-data;fallback
