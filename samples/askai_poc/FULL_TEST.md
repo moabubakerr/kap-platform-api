@@ -1,0 +1,103 @@
+# Ask AI on KAP: full recreation and test
+
+Rebuild Ask AI from scratch in the console, with new names (prefix `aa_`), so every form, wizard and page is exercised. The earlier `askai_*` objects stay as they are and can be compared side by side.
+
+| Part | Built here | From |
+|---|---|---|
+| Indicators | collection `aa_indicators` | PostgreSQL `askai_pg` (Ask AI's database), dataset with the built-in SCEAI mapping |
+| Articles | collection `aa_articles` | S3 `askai_art_s3` (67 Word files under `articles/`) |
+| Agents | `aa_indicators_agent`, `aa_articles_agent` | the two collections |
+| One assistant | workflow `aa_ask_ai` | routes each question to one agent |
+| Proof | test sets `AA indicators`, `AA articles`, `AA mixed` | `eval_askai_indicators.csv`, `eval_askai_articles.csv`, `eval_askai_mixed.csv` |
+
+For each step: **Do** what it says, then tick the **Check** lines. Note anything that fails with the page, the step and a screenshot.
+
+---
+
+## 0. Before you start
+- VM: `cd ~/kap-console && git pull && docker compose up -d --build` and `cd ~/platform-api && git pull && docker compose -f docker-compose.stand.yml up -d --build`. Hard refresh (Ctrl+F5).
+- Copy the three CSVs in this folder to the machine you test from (the import uses the browser's file picker).
+- **Check** Dashboard opens: tenant header, 5 figure tiles, *Questions per day*, *Busiest agents*, *Build an assistant*.
+
+## 1. Indicators from PostgreSQL
+**Do** Data Sources → `askai_pg` → **Test connection**.
+- [ ] Connection panel: *Last test · Connected*; *Tables it can read* lists the `scai_indicators` tables with row counts.
+
+**Do** **New dataset** → name `aa_indicators_ds` · mapping **SCEAI indicators (built-in)** · only published **Yes** · collection `aa_indicators` · schedule *Manual*. Save, then **Run now** on its card.
+- [ ] The dataset card shows *Running*, then *Succeeded*; **Export runs** lists the run with rows exported.
+- [ ] Ingestion Runs: a run for `aa_indicators` with a green mark; the *Runs per day* chart shows it today.
+- [ ] Collections: card `aa_indicators` · tag *Indicators* · observations > 0.
+- [ ] Structured Data: card for its dataset; open it → Overview figures (Records, Need review, Valid %), Quality checks list, Preview pages through observations.
+
+## 2. Articles from S3
+**Do** Data Sources → `askai_art_s3` → **Check**.
+- [ ] Status *Connected*; *Used by* lists `askai_articles`.
+
+**Do** Collections → **Create collection**: name `aa_articles` · data source `askai_art_s3` · pipeline `askai_art_pipe` · *Make this collection searchable by agents* **Yes** · group by folder depth **1** · summary model `chat_default`. Then **Process files now**.
+- [ ] Ingestion Runs: the run shows a progress bar while running (no spinner), then *Succeeded* with 67 files. It takes a while: KAP summarises every article.
+- [ ] Collection `aa_articles` → Overview: Files 67, Failed 0; *Search by agents* is green *Agents can search it*; *Document groups* shows one group per article folder.
+  - If it is amber, press **Fix** and run again.
+- [ ] Unstructured Data: 67 documents *Ready*; open one → *File* and *Processing* panels.
+
+## 3. Agents
+**Do** Agents → **Create agent** (twice):
+
+| | `aa_indicators_agent` | `aa_articles_agent` |
+|---|---|---|
+| Kind | Assistant | Assistant |
+| Collections | `aa_indicators` | `aa_articles` |
+| Tools | `find_indicator`, `get_indicator_value`, `actual_vs_target`, `get_change`, `compare_indicators`, `get_status` | `hybrid_search` (then **Insert search instructions**) |
+| Instructions | You answer questions about Qatar's economic indicators using only the indicator tools. Give the exact value, its period and, when there is one, its target. If no data is found, say you could not confirm it and give no number. Answer in the language of the question. | You answer questions from Ask AI's articles on Qatar's economy, using only the search results of the aa_articles collection. Quote figures, names and dates exactly as written and name the article you used. If the articles do not cover the question, say so. Answer in the language of the question. |
+
+- [ ] Each agent card shows its collection chip and tools count; Configuration shows the Identity card, *Instructions · Written*, Model, Knowledge with the collection chip, Tools chips.
+
+**Do** Playground, one question at a time:
+
+| Agent | Question | Expected |
+|---|---|---|
+| indicators | What is the latest inflation rate? | 2.62%, April 2026 |
+| indicators | How are exports outside oil and gas doing? | 32.04% (2019), target 50% |
+| indicators | ما هو معدل التضخم الأخير؟ | 2.62, in Arabic |
+| indicators | What was the unemployment rate in 1950? | could not confirm, no number |
+| articles | Which routes suit urgent goods coming into Qatar? | air freight via Hamad International Airport |
+| articles | ما هو برنامج تحفيز؟ | Ministry of Finance programme, in Arabic |
+
+- [ ] Answers match; *How it answered* shows the tool calls (`find_indicator` then a value tool; `hybrid_search`).
+- [ ] **Add to test set** on one answer opens the form with *Key facts* as chips.
+- [ ] Monitoring & Insights: the questions appear in the feed; *By agent* shows both agents; a failed one (if any) appears under *Why questions failed*.
+
+## 4. Evaluate each agent
+**Do** Evaluations → **New test set** `AA indicators` → open it → **Import CSV** → drop `eval_askai_indicators.csv` (or **Download a template** first to see the format) → Next → Import. Same for `AA articles` with `eval_askai_articles.csv`.
+- [ ] Each test set shows its questions as cards: reference answer, green key-fact chips, tags.
+- [ ] **Add question** form: question, reference answer, key facts typed as chips (Enter adds one).
+
+**Do** Run `AA indicators` against `aa_indicators_agent`, `AA articles` against `aa_articles_agent`.
+- [ ] Run page: slim figures line; *Test set* and *Agent* links under the title; questions list on the left (no spinners); each question shows as a chat (question bubble, answer bubble, review card with key facts and judge scores).
+- [ ] Agent → Evaluation tab: scorecard with the pass-rate ring and trend, the runs as a list.
+- [ ] Target: indicators ≥ 6/7, articles ≥ 6/7. For a wrong reference answer use **Use as reference** only after checking the agent was right.
+
+## 5. One assistant: the workflow
+**Do** Agent Workflows → **Create workflow** `aa_ask_ai` (opens on the Designer):
+1. Entry → **Router** → two conditional paths:
+   - *numbers*: inflation, rate, exports, target, value, indicator, percent, تضخم, صادرات → `aa_indicators_agent`
+   - default → `aa_articles_agent`
+2. Both agents → **Output**. Add a **Fallback** answer: "I could not find this in Ask AI's data."
+3. Settings: **Max duration 6 min**; each agent step timeout **3 min**, 1 retry.
+- [ ] Status bar shows no errors (a warning about retries is fine); **Save draft**.
+
+**Do** Evaluation tab → **Try a question**: "What is the latest inflation rate?" then "Which routes suit urgent goods coming into Qatar?".
+- [ ] The first goes through `aa_indicators_agent`, the second through `aa_articles_agent`; steps show *Done* / *Not on this path*.
+
+**Do** Evaluations → test set `AA mixed` (import `eval_askai_mixed.csv`, 14 questions) → back on the workflow → **Evaluate v1**.
+- [ ] Run page: each question shows the workflow graph with the path it took; click a step → its details (sent to the agent, output, the agent's own calls).
+- [ ] Publish gate card: ring and bar against 80%. When it passes → **Publish**.
+- [ ] Overview tab: figures, *How it runs*, *Agents in this workflow*; Versions: release stepper and version timeline; Metrics: run feed.
+
+## 6. Everything else
+- [ ] Business Entities: entity type cards with attribute chips; collections with extraction listed.
+- [ ] Ingestion Pipelines: cards with step chips; open `askai_art_pipe` → Runs tab chart and run list.
+- [ ] AI Agent Tools: figure tiles; tools listed.
+- [ ] Dashboard again: *Build an assistant* steps 3–5 ticked; latest evaluations with rings.
+
+## 7. What to send back
+For each failed check: page, step, what you saw, a screenshot. For Playground or evaluation failures also the question and the run link.
