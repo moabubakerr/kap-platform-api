@@ -4,8 +4,10 @@ Rebuild Ask AI from scratch in the console, with new names (prefix `aa_`), so ev
 
 | Part | Built here | From |
 |---|---|---|
-| Indicators | collection `aa_indicators` | PostgreSQL `askai_pg` (Ask AI's database), dataset with the built-in SCEAI mapping |
-| Articles | collection `aa_articles` | S3 `askai_art_s3` (67 Word files under `articles/`) |
+| Indicators | collection `aa_indicators` | S3 `askai_ind_s3` (`indicators/registry.csv`, `observations.csv`, `narratives.csv`), pipeline `askai_ind_pipe` |
+| Articles | collection `aa_articles` | S3 `askai_art_s3` (67 Word files under `articles/`), pipeline `askai_art_pipe` |
+
+The two S3 data sources are reused because each reads only its own folder of the bucket (`indicators/`, `articles/`). A data source created in the console reads the whole bucket, so it would mix CSVs and Word files.
 | Agents | `aa_indicators_agent`, `aa_articles_agent` | the two collections |
 | One assistant | workflow `aa_ask_ai` | routes each question to one agent |
 | Proof | test sets `AA indicators`, `AA articles`, `AA mixed` | `eval_askai_indicators.csv`, `eval_askai_articles.csv`, `eval_askai_mixed.csv` |
@@ -19,15 +21,20 @@ For each step: **Do** what it says, then tick the **Check** lines. Note anything
 - Copy the three CSVs in this folder to the machine you test from (the import uses the browser's file picker).
 - **Check** Dashboard opens: tenant header, 5 figure tiles, *Questions per day*, *Busiest agents*, *Build an assistant*.
 
-## 1. Indicators from PostgreSQL
-**Do** Data Sources → `askai_pg` → **Test connection**.
-- [ ] Connection panel: *Last test · Connected*; *Tables it can read* lists the `scai_indicators` tables with row counts.
+## 1. Indicators from S3
+The bucket `askai-poc` must hold the three indicator CSVs and the 67 articles (README, step 1). On the VM:
+`docker exec kap-platform-platform-api-1 python -m kap_platform s3-ls askai-poc` → `indicators/registry.csv`, `observations.csv`, `narratives.csv` and 67 `articles/…/article.docx`.
 
-**Do** **New dataset** → name `aa_indicators_ds` · mapping **SCEAI indicators (built-in)** · only published **Yes** · collection `aa_indicators` · schedule *Manual*. Save, then **Run now** on its card.
-- [ ] The dataset card shows *Running*, then *Succeeded*; **Export runs** lists the run with rows exported.
-- [ ] Ingestion Runs: a run for `aa_indicators` with a green mark; the *Runs per day* chart shows it today.
-- [ ] Collections: card `aa_indicators` · tag *Indicators* · observations > 0.
-- [ ] Structured Data: card for its dataset; open it → Overview figures (Records, Need review, Valid %), Quality checks list, Preview pages through observations.
+**Do** Data Sources → `askai_ind_s3` → **Check**.
+- [ ] Card and page show *Connected*; Connection Settings panel shows endpoint and bucket; credentials say they are never displayed.
+
+**Do** Ingestion Pipelines → open `askai_ind_pipe`.
+- [ ] Header figures; Configuration shows the input and the numbered steps; Runs tab shows the chart and earlier runs.
+
+**Do** Collections → **Create collection**: name `aa_indicators` · data source `askai_ind_s3` · pipeline `askai_ind_pipe`. Then **Process files now**.
+- [ ] Ingestion Runs: a run for `aa_indicators` with a progress bar (no spinner), then *Succeeded* with 3 files; the *Runs per day* chart shows it today.
+- [ ] Collections: card `aa_indicators` · tag *Indicators* · observations > 0; its Overview shows the *Observations* panel (loaded, need review, dataset).
+- [ ] Structured Data: card for its dataset; open it → Overview figures (Records, Need review, Valid %), *Data quality* with **Review**, Quality checks list, Preview pages through observations and **Correct** opens the form.
 
 ## 2. Articles from S3
 **Do** Data Sources → `askai_art_s3` → **Check**.
