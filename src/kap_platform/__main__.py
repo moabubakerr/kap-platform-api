@@ -1,4 +1,4 @@
-"""Entry point: python -m kap_platform <migrate|api|gateway|worker|s3-upload|s3-copy|s3-ls>."""
+"""Entry point: python -m kap_platform <migrate|api|gateway|worker|s3-upload|s3-copy|s3-ls|cleanup>."""
 from __future__ import annotations
 
 import argparse
@@ -76,6 +76,11 @@ def main() -> None:
     p_ls = sub.add_parser("s3-ls", help="list objects of a bucket")
     p_ls.add_argument("bucket")
     p_ls.add_argument("--prefix", default="")
+    p_cl = sub.add_parser("cleanup", help="list a tenant's KAP and platform items, keep sandbox_* (and --keep), delete the rest with --delete N")
+    p_cl.add_argument("--tenant", required=True, help="tenant id")
+    p_cl.add_argument("--keep-prefix", action="append", default=None, help="keep names starting with this (default sandbox_); repeatable")
+    p_cl.add_argument("--keep", action="append", default=[], help="keep this exact name; repeatable")
+    p_cl.add_argument("--delete", type=int, default=None, metavar="N", help="delete; N must equal the number of items the list says it will delete")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -108,6 +113,11 @@ def main() -> None:
         from .s3tool import ls
 
         ls(settings, args.bucket, args.prefix)
+    elif args.cmd == "cleanup":
+        from .cleanup import run
+
+        logging.getLogger().setLevel(logging.WARNING)
+        raise SystemExit(asyncio.run(run(settings, args.tenant, args.keep_prefix or ["sandbox_"], args.keep, args.delete)))
 
 
 if __name__ == "__main__":
