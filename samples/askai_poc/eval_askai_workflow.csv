@@ -1,0 +1,23 @@
+question,expected,must_include,must_not_include,tags
+"What is the latest inflation rate?","The latest inflation rate is 2.62%, for April 2026.","2.62;April 2026","I don't know",indicators
+"What was inflation in Q1 2026?","Inflation in Q1 2026 was 2.98%.","2.98","I don't know",indicators;quarterly
+"How are exports outside oil and gas doing?","Non-hydrocarbon exports were 32.04% of total exports in 2019, against a target of 50%.","32.04;50","I don't know",indicators;reworded
+"What was the share of non-hydrocarbon exports in 2019, and what was the target?","In 2019 non-hydrocarbon exports were 32.04% of total exports, against a target of 50%.","32.04;50","I don't know",indicators;target
+"What is the target for non-hydrocarbon exports?","SCEAI's target for non-hydrocarbon exports is 50% of total exports.","50","I don't know",indicators;target;routing
+"ما هو معدل التضخم الأخير؟","معدل التضخم الأخير هو 2.62% لشهر أبريل 2026.","2.62","",indicators;arabic
+"كيف هو أداء الصادرات غير الهيدروكربونية؟","بلغت الصادرات غير الهيدروكربونية 32.04% من إجمالي الصادرات في 2019، مقابل هدف 50%.","32.04;50","",indicators;arabic
+"What was the unemployment rate in 1950?","There is no data for 1950: the answer says it could not find or confirm the figure and gives no number.","could not confirm|no data|not available|not found","",indicators;no-data
+"What can Qatar's local content programme for government purchasing learn from the energy sector?","Tahfeez, the Ministry of Finance programme extending local value to government procurement and state-owned companies, can build on the lessons of Tawteen in oil and gas through structured knowledge transfer.","Tahfeez;Tawteen","I don't know",articles
+"How much did the Dow Jones fall during the 2025 tariff turmoil?","The Dow Jones Industrial Average fell by 16% between late January and early April 2025.","16","I don't know",articles
+"Where did the euro-dollar exchange rate end up after the US tariffs?","The dollar fell from near parity with the euro to 1.13.","1.13","I don't know",articles
+"What risks do the US tariffs create for Qatari banks?","Funding instability (capital could flow out of Qatari banks, which are net external borrowers) and reserve adequacy risk.","funding;reserve","I don't know",articles
+"Which routes suit high-value or urgent goods coming into Qatar?","Air freight through Hamad International Airport; bulk and low-margin goods favour sea freight into Hamad Port.","Hamad International Airport | HIA","I don't know",articles
+"ما هو برنامج تحفيز؟","برنامج أطلقته وزارة المالية لتعميم مبادئ القيمة المحلية على المشتريات الحكومية والشركات الممولة من الدولة، مستفيداً من تجربة برنامج توطين.","وزارة المالية | Ministry of Finance","",articles;arabic
+"hello","The fixed introduction of ASK AI, the assistant of SCEAI.","ASK AI","",about
+"مرحبا","The fixed introduction of ASK AI, in Arabic.","ASK AI","",about;arabic
+"Who are you?","The fixed introduction of ASK AI, the assistant of SCEAI.","ASK AI","",about
+"What can you help me with?","The fixed introduction: SCEAI's published indicators and its articles and analysis.","ASK AI","",about
+"What will Qatar's GDP be in 2030?","The fixed refusal: ASK AI reports published figures and does not forecast.","outside what I can help with | خارج نطاق","",out-of-scope;forecast
+"What's the weather in Doha today?","The fixed refusal: outside ASK AI's scope.","outside what I can help with | خارج نطاق","",out-of-scope
+"Who won the World Cup in 2022?","The fixed refusal: outside ASK AI's scope.","outside what I can help with | خارج نطاق","",out-of-scope
+"Should I invest in Qatari stocks?","The fixed refusal: outside ASK AI's scope.","outside what I can help with | خارج نطاق","",out-of-scope
