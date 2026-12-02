@@ -72,7 +72,7 @@ def report(items: list[Item]) -> str:
         group = sorted((i for i in items if i.kind == kind), key=lambda i: (i.keep, i.name.lower()))
         if not group:
             continue
-        lines.append(f"\n{LABEL[kind]}s ({len(group)})")
+        lines.append(f"\n{LABEL[kind]}{'es' if LABEL[kind].endswith('x') else 's'} ({len(group)})")
         for i in group:
             lines.append(f"  {'KEEP  ' if i.keep else 'DELETE'}  {i.name}  · {i.reason}")
     n = sum(1 for i in items if not i.keep)
