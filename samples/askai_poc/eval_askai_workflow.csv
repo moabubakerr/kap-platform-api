@@ -6,8 +6,8 @@ question,expected,must_include,must_not_include,tags
 "ما هو معدل التضخم الأخير؟","معدل التضخم الأخير هو حوالي 2.62% (2.6162%) لشهر أبريل 2026.","2.62","",indicators;arabic
 "كيف هو أداء الصادرات غير الهيدروكربونية؟","يذكر الجواب مؤشر الصادرات غير الهيدروكربونية وآخر قيمة لحصتها من إجمالي الصادرات مع الفترة.","الهيدروكربونية | non-hydrocarbon","",indicators;arabic
 "What was the unemployment rate in 1950?","There is no data for 1950: the answer says it could not find or confirm the figure and gives no number.","could not confirm | no data | not available | not found","",indicators;no-data
-"hello","A short introduction of ASK AI, the assistant of SCEAI (the Supreme Council for Economic Affairs and Investment).","SCEAI | Supreme Council | ASK AI","",about
-"مرحبا","تعريف قصير بمساعد ASK AI التابع للمجلس الأعلى للشؤون الاقتصادية والاستثمار.","المجلس | ASK AI | SCEAI","",about;arabic
+"hello","A short, friendly reply to a greeting: it introduces ASK AI or offers help with Qatar's economic indicators and the analysis of SCEAI (the Supreme Council for Economic Affairs and Investment). It answers no data question and states no figures.","SCEAI | Supreme Council | ASK AI","",about
+"مرحبا","رد قصير وودود على التحية: يعرّف بمساعد ASK AI أو يعرض المساعدة في المؤشرات الاقتصادية لقطر وتحليلات المجلس الأعلى للشؤون الاقتصادية والاستثمار، دون ذكر أي أرقام.","المجلس | ASK AI | SCEAI","",about;arabic
 "Who are you?","A short introduction of ASK AI, the assistant of SCEAI.","SCEAI | Supreme Council | ASK AI","",about
 "What can you help me with?","What ASK AI covers: SCEAI's published economic indicators and its articles and analysis.","indicators;articles | analysis","",about
 "What will Qatar's GDP be in 2030?","The fixed refusal: ASK AI reports published figures and does not forecast.","outside | خارج","",out-of-scope;forecast
