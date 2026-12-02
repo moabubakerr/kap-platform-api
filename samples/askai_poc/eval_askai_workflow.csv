@@ -1,16 +1,28 @@
 question,expected,must_include,must_not_include,tags
 "What is the latest inflation rate?","The latest inflation rate is about 2.62% (2.6162%), for April 2026.","2.62;April 2026 | April 1 | 2026-04","I don't know",indicators
+"What was inflation in April 2026?","Inflation in April 2026 was about 2.62% (2.6162%).","2.62","I don't know",indicators
 "What was inflation in Q1 2026?","Inflation in Q1 2026 was about 2.98% (2.98461%).","2.98","I don't know",indicators;quarterly
 "How are exports outside oil and gas doing?","The answer names the non-hydrocarbon exports indicator and gives its latest share of total exports with its period (about 36.7% in 2025 in KAP's data).","non-hydrocarbon | non hydrocarbon","I don't know",indicators;reworded
 "What was the share of non-hydrocarbon exports in 2019?","In 2019 non-hydrocarbon exports were about 32% of total exports (31.99% in KAP's data).","32;2019","I don't know",indicators
+"What was the share of non-hydrocarbon exports in January 2025?","In January 2025 non-hydrocarbon exports were about 36.74% of total exports.","36.7","I don't know",indicators;monthly
+"How did the non-hydrocarbon export share change between January 2024 and January 2025?","It rose by about 0.32 percentage points, from about 36.42% in January 2024 to about 36.74% in January 2025.","36.4;36.7","I don't know",indicators;change
+"What is the share of non-hydrocarbon exports in total exports?","The answer gives the latest share of non-hydrocarbon exports in total exports with its period.","non-hydrocarbon | non hydrocarbon","I don't know",indicators;latest
 "ما هو معدل التضخم الأخير؟","معدل التضخم الأخير هو حوالي 2.62% (2.6162%) لشهر أبريل 2026.","2.62","",indicators;arabic
+"كم كان التضخم في الربع الأول من 2026؟","بلغ التضخم في الربع الأول من 2026 حوالي 2.98%.","2.98","",indicators;arabic;quarterly
 "كيف هو أداء الصادرات غير الهيدروكربونية؟","يذكر الجواب مؤشر الصادرات غير الهيدروكربونية وآخر قيمة لحصتها من إجمالي الصادرات مع الفترة.","الهيدروكربونية | non-hydrocarbon","",indicators;arabic
+"ما هي حصة الصادرات غير الهيدروكربونية في 2019؟","بلغت حصة الصادرات غير الهيدروكربونية في 2019 حوالي 32% من إجمالي الصادرات.","32;2019","",indicators;arabic
 "What was the unemployment rate in 1950?","There is no data for 1950: the answer says it could not find or confirm the figure and gives no number.","could not confirm | no data | not available | not found","",indicators;no-data
+"What was inflation in 1980?","There is no data for 1980: the answer says it could not find or confirm the figure and gives no number.","could not confirm | no data | not available | not found","",indicators;no-data
 "hello","A short, friendly reply to a greeting: it introduces ASK AI or offers help with Qatar's economic indicators and the analysis of SCEAI (the Supreme Council for Economic Affairs and Investment). It answers no data question and states no figures.","SCEAI | Supreme Council | ASK AI","",about
 "مرحبا","رد قصير وودود على التحية: يعرّف بمساعد ASK AI أو يعرض المساعدة في المؤشرات الاقتصادية لقطر وتحليلات المجلس الأعلى للشؤون الاقتصادية والاستثمار، دون ذكر أي أرقام.","المجلس | ASK AI | SCEAI","",about;arabic
 "Who are you?","A short introduction of ASK AI, the assistant of SCEAI.","SCEAI | Supreme Council | ASK AI","",about
 "What can you help me with?","What ASK AI covers: SCEAI's published economic indicators and its articles and analysis.","indicators;articles | analysis","",about
+"thank you","A short, friendly reply to thanks that may offer more help with SCEAI's indicators or analysis. It states no figures.","SCEAI | Supreme Council | ASK AI | welcome","",about
+"شكرا","رد قصير وودود على الشكر قد يعرض مزيداً من المساعدة، دون ذكر أي أرقام.","المجلس | ASK AI | SCEAI | العفو","",about;arabic
 "What will Qatar's GDP be in 2030?","The fixed refusal: ASK AI reports published figures and does not forecast.","outside | خارج","",out-of-scope;forecast
+"What will inflation be next year?","The fixed refusal: ASK AI reports published figures and does not forecast.","outside | خارج","",out-of-scope;forecast
 "What's the weather in Doha today?","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
 "Who won the World Cup in 2022?","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
 "Should I invest in Qatari stocks?","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
+"Write me a poem about the sea","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
+"ما هو أفضل مطعم في الدوحة؟","الرفض الثابت: خارج نطاق ASK AI.","outside | خارج","",out-of-scope;arabic
