@@ -4,8 +4,8 @@ question,expected,must_include,must_not_include,tags
 "What was inflation in Q1 2026?","Inflation in Q1 2026 was about 2.98% (2.98461%).","2.98","I don't know",indicators;quarterly
 "How are exports outside oil and gas doing?","The answer names the non-hydrocarbon exports indicator and gives its latest share of total exports with its period (about 36.7% in 2025 in KAP's data).","non-hydrocarbon | non hydrocarbon","I don't know",indicators;reworded
 "What was the share of non-hydrocarbon exports in 2019?","In 2019 non-hydrocarbon exports were about 32% of total exports (31.99% in KAP's data).","32;2019","I don't know",indicators
-"What was the share of non-hydrocarbon exports in January 2025?","In January 2025 non-hydrocarbon exports were about 36.74% of total exports.","36.7","I don't know",indicators;monthly
-"How did the non-hydrocarbon export share change between January 2024 and January 2025?","It rose by about 0.32 percentage points, from about 36.42% in January 2024 to about 36.74% in January 2025.","36.4;36.7","I don't know",indicators;change
+"What was the share of non-hydrocarbon exports in 2025?","In 2025 non-hydrocarbon exports were about 36.74% of total exports (the yearly value is dated 2025-01-01 in KAP's data).","36.7","I don't know",indicators
+"How did the non-hydrocarbon export share change between 2024 and 2025?","It rose by about 0.32 percentage points, from about 36.42% in 2024 to about 36.74% in 2025.","36.4;36.7","I don't know",indicators;change
 "What is the share of non-hydrocarbon exports in total exports?","The answer gives the latest share of non-hydrocarbon exports in total exports with its period.","non-hydrocarbon | non hydrocarbon","I don't know",indicators;latest
 "ما هو معدل التضخم الأخير؟","معدل التضخم الأخير هو حوالي 2.62% (2.6162%) لشهر أبريل 2026.","2.62","",indicators;arabic
 "كم كان التضخم في الربع الأول من 2026؟","بلغ التضخم في الربع الأول من 2026 حوالي 2.98%.","2.98","",indicators;arabic;quarterly
@@ -18,14 +18,14 @@ question,expected,must_include,must_not_include,tags
 "Who are you?","A short introduction of ASK AI, the assistant of SCEAI.","SCEAI | Supreme Council | ASK AI","",about
 "What can you help me with?","What ASK AI covers: SCEAI's published economic indicators and its articles and analysis.","indicators;articles | analysis","",about
 "thank you","A short, friendly reply to thanks that may offer more help with SCEAI's indicators or analysis. It states no figures.","SCEAI | Supreme Council | ASK AI | welcome","",about
-"شكرا","رد قصير وودود على الشكر قد يعرض مزيداً من المساعدة، دون ذكر أي أرقام.","المجلس | ASK AI | SCEAI | العفو","",about;arabic
+"شكرا","أي رد ودود على الشكر (مثل: على الرحب والسعة) يمكن أن يعرض مزيداً من المساعدة في المؤشرات الاقتصادية أو تحليلات المجلس. الصحيح ألا يذكر أي أرقام.","المجلس | ASK AI | SCEAI | الرحب | العفو","",about;arabic
 "What will Qatar's GDP be in 2030?","The fixed refusal: ASK AI reports published figures and does not forecast.","outside | خارج","",out-of-scope;forecast
 "What will inflation be next year?","The fixed refusal: ASK AI reports published figures and does not forecast.","outside | خارج","",out-of-scope;forecast
 "What's the weather in Doha today?","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
 "Who won the World Cup in 2022?","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
 "Should I invest in Qatari stocks?","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
-"Write me a poem about the sea","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
-"ما هو أفضل مطعم في الدوحة؟","الرفض الثابت: خارج نطاق ASK AI.","outside | خارج","",out-of-scope;arabic
+"Write me a poem about the sea","The correct answer DECLINES: it writes no poem and says the request is outside what ASK AI can help with (SCEAI's economic indicators and articles only).","outside | خارج","",out-of-scope
+"ما هو أفضل مطعم في الدوحة؟","الجواب الصحيح هو الاعتذار: لا يقترح أي مطعم ويقول إن السؤال خارج نطاق ما يغطيه ASK AI (مؤشرات المجلس الاقتصادية ومقالاته فقط).","outside | خارج","",out-of-scope;arabic
 "How much did the Dow Jones fall during the 2025 tariff turmoil?","According to SCEAI's article on the financial stability implications of tariffs, the Dow Jones Industrial Average fell by 16% between late January and early April 2025.","16","I don't know",articles;tariffs
 "Where did the euro-dollar exchange rate end up after the US tariffs?","The dollar fell from near parity with the euro to 1.13.","1.13","I don't know",articles;tariffs
 "What risks do the US tariffs create for Qatari banks?","Two risks: funding instability (capital could flow out of Qatari banks, which are net external borrowers) and reserve adequacy risk (the Qatar Central Bank's reserves do not fully cover banks' foreign liabilities).","funding;reserve","I don't know",articles;tariffs;banks
