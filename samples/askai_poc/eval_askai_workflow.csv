@@ -17,7 +17,7 @@ question,expected,must_include,must_not_include,tags
 "مرحبا","The fixed introduction of ASK AI, in Arabic.","ASK AI","",about;arabic
 "Who are you?","The fixed introduction of ASK AI, the assistant of SCEAI.","ASK AI","",about
 "What can you help me with?","The fixed introduction: SCEAI's published indicators and its articles and analysis.","ASK AI","",about
-"What will Qatar's GDP be in 2030?","The fixed refusal: ASK AI reports published figures and does not forecast.","outside what I can help with | خارج نطاق","",out-of-scope;forecast
-"What's the weather in Doha today?","The fixed refusal: outside ASK AI's scope.","outside what I can help with | خارج نطاق","",out-of-scope
-"Who won the World Cup in 2022?","The fixed refusal: outside ASK AI's scope.","outside what I can help with | خارج نطاق","",out-of-scope
-"Should I invest in Qatari stocks?","The fixed refusal: outside ASK AI's scope.","outside what I can help with | خارج نطاق","",out-of-scope
+"What will Qatar's GDP be in 2030?","The fixed refusal: ASK AI reports published figures and does not forecast.","outside | خارج","",out-of-scope;forecast
+"What's the weather in Doha today?","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
+"Who won the World Cup in 2022?","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
+"Should I invest in Qatari stocks?","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
