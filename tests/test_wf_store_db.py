@@ -58,5 +58,11 @@ async def test_workflows_runs_steps(st):
     assert total == 1 and items[0]["agent_jobs"] == 1 and items[0]["path"] == [["a", "running", 1], ["in", "pending", None]]
     assert (await st.list_workflows(TENANT))[0]["last_run"]["status"] == "running"
     assert await st.trace(JOB) is None
+    app = await st.create_run(TENANT, {"workflow_id": "w_one", "version": "v1", "input": "And in March?", "trigger": "app", "context": "User: hi",
+                                       "meta": {"source": "askai", "session_id": "s-1"}, "cfg": {"nodes": []}}, [Step("in", "entry", "Request")])
+    run = await st.get_run(TENANT, app)
+    assert run["trigger"] == "app" and run["context"] == "User: hi" and run["meta"] == {"source": "askai", "session_id": "s-1"}
+    assert (await st.list_runs(TENANT, None, 10, 0, "app"))[1] == 1 and (await st.list_runs(TENANT, None, 10, 0, None, "s-1"))[0][0]["id"] == app
+    assert (await st.list_runs(TENANT, None, 10, 0, None, "s-2"))[1] == 0
     await st.delete_workflow(TENANT, "w_one")
     assert await st.get_workflow(TENANT, "w_one") is None and await st.get_run(TENANT, rid) is not None  # runs are kept

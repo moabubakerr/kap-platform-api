@@ -2,8 +2,10 @@
 
   GET                 /api/t/{tid}/workflows
   GET/PUT/DELETE      /api/t/{tid}/workflows/{id}                   the console's workflow document
-  GET/POST            /api/t/{tid}/workflow-runs                    ?workflow_id= ; POST starts a run
-  GET                 /api/t/{tid}/workflow-runs/{id}               with one entry per step
+  GET/POST            /api/t/{tid}/workflow-runs                    ?workflow_id=&trigger=&session_id= ; POST starts a run
+                                                                    (an application sends trigger "app", context and meta)
+  GET                 /api/t/{tid}/workflow-runs/{id}               with one entry per step and the outcome (graph.outcome);
+                                                                    ?include=data adds outcome.data: the agents' tool results (run_data)
   POST                /api/t/{tid}/workflow-runs/{id}/cancel
   POST                /api/t/{tid}/workflow-runs/{id}/steps/{node}/review   a person approves or rejects a waiting step
 """
@@ -17,7 +19,7 @@ from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..config import Settings
 from ..kap.client import KapClient
@@ -32,13 +34,33 @@ class DocIn(BaseModel):
     doc: dict[str, Any]
 
 
+META_KEYS = 20
+META_VALUE = 500
+
+
 class RunIn(BaseModel):
     workflow_id: str = Field(pattern=WF_ID)
     input: str = Field(min_length=1, max_length=8000)
     version: str | None = Field(None, max_length=20)
     cfg: dict[str, Any] | None = None  # test of unsaved designer changes
-    trigger: Literal["test", "api", "eval", "schedule"] = "test"
+    trigger: Literal["test", "api", "eval", "schedule", "app"] = "test"
     created_by: str | None = Field(None, max_length=200)
+    # an application's run (trigger "app"): the conversation so far, and its own references
+    # ({source, session_id, message_id, user}) to find the run again from the console
+    context: str | None = Field(None, max_length=16000)
+    meta: dict[str, str | int | float | bool | None] | None = None
+
+    @field_validator("meta")
+    @classmethod
+    def _small_meta(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        if v is None:
+            return v
+        if len(v) > META_KEYS:
+            raise ValueError(f"at most {META_KEYS} keys")
+        for k, x in v.items():
+            if not k or len(k) > 64 or (isinstance(x, str) and len(x) > META_VALUE):
+                raise ValueError(f"keys up to 64 characters, text values up to {META_VALUE}")
+        return v
 
 
 class ReviewIn(BaseModel):
@@ -53,13 +75,42 @@ def step_out(s: graph.Step) -> dict[str, Any]:
 
 def run_out(r: dict[str, Any], steps: dict[str, graph.Step] | None = None) -> dict[str, Any]:
     out = {k: r.get(k) for k in ("id", "workflow_id", "workflow_name", "version", "trigger", "input", "status", "answer", "error", "fallback_used", "agent_jobs", "created_by", "created_at", "started_at", "finished_at")}
+    out["meta"] = r.get("meta") or {}
     if "path" in r:  # list: [node id, status, seq] per step, in run order
         out["path"] = r.get("path") or []
     if steps is not None:
+        out["context"] = r.get("context")
         out["cfg"] = r.get("cfg")
         order = sorted(steps.values(), key=lambda s: (s.seq is None, s.seq if s.seq is not None else 0, s.node_id))
         out["steps"] = [step_out(s) for s in order]
+        out["outcome"] = graph.outcome(r.get("cfg") or {}, steps)
     return out
+
+
+DATA_MAX_TOOLS = 60
+DATA_MAX_CHARS = 60_000
+
+
+async def run_data(st: Any, steps: dict[str, graph.Step]) -> dict[str, Any]:
+    """The data the run's agents worked from (?include=data): each finished agent step's successful
+    tool calls, read from its KAP trace. An application draws charts from these, not from the text.
+    ready is False while a trace is still being linked; ask again a moment later."""
+    out, ready, n = [], True, 0
+    for s in sorted(steps.values(), key=lambda s: (s.seq is None, s.seq or 0)):
+        if s.kind not in ("agent", "aggregate") or s.status != "done" or not s.job_id:
+            continue
+        d = await st.job_data(s.job_id)
+        ready = ready and d["ready"]
+        tools = []
+        for t in d["tools"]:
+            if n >= DATA_MAX_TOOLS:
+                break
+            if len(json.dumps(t, default=str)) > DATA_MAX_CHARS:
+                t = {**t, "output": None, "truncated": True}
+            tools.append(t)
+            n += 1
+        out.append({"step": s.node_id, "label": s.label, "job_id": s.job_id, "ready": d["ready"], "tools": tools})
+    return {"ready": ready, "steps": out}
 
 
 def wf_out(w: dict[str, Any]) -> dict[str, Any]:
@@ -127,8 +178,11 @@ def register(app: FastAPI, settings: Settings, require_key: Callable, err: Calla
 
     # ------------------------------------------------------------ runs
     @router.get("/workflow-runs")
-    async def list_runs(workflow_id: str | None = None, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
-        items, total = await st.list_runs(tid, workflow_id, limit, offset)
+    async def list_runs(
+        workflow_id: str | None = None, trigger: str | None = Query(None, max_length=20), session_id: str | None = Query(None, max_length=200),
+        limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), tid: str = Depends(tenant), st: Any = Depends(store),
+    ) -> dict[str, Any]:
+        items, total = await st.list_runs(tid, workflow_id, limit, offset, trigger, session_id)
         return _page([run_out(r) for r in items], total, limit, offset)
 
     @router.post("/workflow-runs", status_code=201)
@@ -137,15 +191,20 @@ def register(app: FastAPI, settings: Settings, require_key: Callable, err: Calla
             rid = await start.start_run(
                 st, request.app.state.kap, request.app.state.pool, tid, body.workflow_id, body.input,
                 version=body.version, cfg=body.cfg, trigger=body.trigger, created_by=body.created_by,
+                context=body.context, meta=body.meta,
             )
         except start.StartRefused as exc:
             raise err(exc.status, exc.kind, exc.message, exc.data)
         return run_out(await get_run(st, tid, rid), await st.steps(rid))
 
     @router.get("/workflow-runs/{run_id}")
-    async def read_run(run_id: str, tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
+    async def read_run(run_id: str, include: str = "", tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
         r = await get_run(st, tid, run_id)
-        return run_out(r, await st.steps(run_id))
+        steps = await st.steps(run_id)
+        out = run_out(r, steps)
+        if "data" in include.split(","):
+            out["outcome"]["data"] = await run_data(st, steps)
+        return out
 
     @router.post("/workflow-runs/{run_id}/cancel")
     async def cancel_run(run_id: str, tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:

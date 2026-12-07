@@ -19,7 +19,7 @@ RUN_FIELDS = ("status", "answer", "error", "fallback_used", "agent_jobs", "polls
 STEP_FIELDS = ("status", "seq", "input", "output", "note", "chosen", "job_id", "attempts", "started_at", "finished_at")
 
 _RUN_SELECT = """
-select id::text, tenant_id::text, workflow_id, workflow_name, version, trigger, input, cfg, agents, status, answer, error,
+select id::text, tenant_id::text, workflow_id, workflow_name, version, trigger, input, context, meta, cfg, agents, status, answer, error,
        fallback_used, agent_jobs, polls, created_by, created_at, started_at, finished_at
   from wf_run
 """
@@ -80,10 +80,10 @@ class WfStore:
     async def create_run(self, tenant_id: str, fields: dict[str, Any], steps: list[Step]) -> str:
         async with self.pool.acquire() as conn, conn.transaction():
             run_id = await conn.fetchval(
-                """insert into wf_run (tenant_id, workflow_id, workflow_name, version, trigger, input, cfg, agents, created_by)
-                   values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id::text""",
+                """insert into wf_run (tenant_id, workflow_id, workflow_name, version, trigger, input, context, meta, cfg, agents, created_by)
+                   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id::text""",
                 tenant_id, fields["workflow_id"], fields.get("workflow_name"), fields["version"], fields.get("trigger") or "test",
-                fields["input"], fields["cfg"], fields.get("agents") or {}, fields.get("created_by"),
+                fields["input"], fields.get("context"), fields.get("meta") or {}, fields["cfg"], fields.get("agents") or {}, fields.get("created_by"),
             )
             for s in steps:
                 await conn.execute("insert into wf_step (run_id, node_id, kind, label) values ($1, $2, $3, $4)", run_id, s.node_id, s.kind, s.label)
@@ -93,13 +93,16 @@ class WfStore:
         r = await self.pool.fetchrow(_RUN_SELECT + " where id = $1 and ($2::uuid is null or tenant_id = $2)", run_id, tenant_id)
         return dict(r) if r else None
 
-    async def list_runs(self, tenant_id: str, workflow_id: str | None, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+    async def list_runs(
+        self, tenant_id: str, workflow_id: str | None, limit: int, offset: int, trigger: str | None = None, session_id: str | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
         rows = await self.pool.fetch(
             "select count(*) over () as total, "
             "(select jsonb_agg(jsonb_build_array(s.node_id, s.status, s.seq) order by s.seq nulls last, s.node_id) from wf_step s where s.run_id = wf_run.id) as path, "
             + _RUN_SELECT.strip().removeprefix("select ")
-            + " where tenant_id = $1 and ($2::text is null or workflow_id = $2) order by created_at desc limit $3 offset $4",
-            tenant_id, workflow_id, limit, offset,
+            + " where tenant_id = $1 and ($2::text is null or workflow_id = $2) and ($5::text is null or trigger = $5)"
+            " and ($6::text is null or meta->>'session_id' = $6) order by created_at desc limit $3 offset $4",
+            tenant_id, workflow_id, limit, offset, trigger, session_id,
         )
         total = rows[0]["total"] if rows else 0
         return [{k: v for k, v in dict(r).items() if k != "total"} for r in rows], total
@@ -122,6 +125,16 @@ class WfStore:
     async def release(self, run_id: str) -> None:
         await self.pool.execute("update wf_run set ticking_until = null where id = $1", run_id)
 
+    async def active_run_for_job(self, job_id: str) -> dict[str, Any] | None:
+        """The active run whose running step waits on this KAP job ({id, tenant_id}), if any."""
+        r = await self.pool.fetchrow(
+            """select r.id::text as id, r.tenant_id::text as tenant_id
+                 from wf_step s join wf_run r on r.id = s.run_id
+                where s.job_id::text = $1 and s.status = 'running' and r.status = any($2::text[]) limit 1""",
+            job_id, list(ACTIVE),
+        )
+        return dict(r) if r else None
+
     # ------------------------------------------------------------ steps
     async def steps(self, run_id: str) -> dict[str, Step]:
         rows = await self.pool.fetch(_STEP_SELECT + " where run_id = $1", run_id)
@@ -137,6 +150,16 @@ class WfStore:
     async def mirror_job(self, tenant_id: str, agent: dict[str, Any], job: dict[str, Any]) -> None:
         if await kap_store.upsert_kap_job(self.pool, tenant_id, agent, job):
             await queue.enqueue(self.pool, "link_trace", {"job_id": job["id"]}, tenant_id=tenant_id, idempotency_key=f"link:{job['id']}")
+
+    async def job_data(self, job_id: str) -> dict[str, Any]:
+        """The successful tool calls of a KAP job, from its trace: {ready, tools: [{tool, input, output}]}.
+        ready is False while the job's model calls are not linked yet (a few seconds after it ends)."""
+        job = await kap_store.get_job(self.pool, job_id)
+        if job is None or job.get("trace_status") in (None, "pending"):
+            return {"ready": False, "tools": []}
+        t = await self.trace(job_id)
+        tools = [{"tool": s.name, "input": s.input, "output": s.output} for s in (t.steps if t else []) if s.kind == "tool" and s.status == "ok"]
+        return {"ready": True, "tools": tools}
 
     async def trace(self, job_id: str) -> Trace | None:
         job = await kap_store.get_job(self.pool, job_id)

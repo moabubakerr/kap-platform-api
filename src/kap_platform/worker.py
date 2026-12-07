@@ -2,7 +2,7 @@
 
 Job kinds (slice 1):
   sync_agent_jobs  {}                                  — mirror recent agent jobs of a tenant from KAP
-  fetch_job        {agent_id, job_id}                  — refresh one job (after a KAP callback)
+  fetch_job        {agent_id, job_id}                  — refresh one job (after a KAP callback); wakes the workflow run waiting on it
   link_trace       {job_id}                            — link recorded model calls to a finished job
   pg_export        {run_id}                            — export a PostgreSQL dataset to S3 for KAP (pgsource/export.py)
   pg_export_watch  {run_id}                            — follow KAP's pipeline job for that export (re-enqueued every ~10 s)
@@ -83,7 +83,14 @@ async def handle_fetch_job(pool: asyncpg.Pool, kap: KapClient, settings: Setting
     agent = {"id": agent_id, "name": job.payload.get("agent_name")}
     if await store.upsert_kap_job(pool, tenant_id, agent, data, await user_names(kap, tenant_id)):
         await queue.enqueue(pool, "link_trace", {"job_id": job_id}, tenant_id=tenant_id, idempotency_key=f"link:{job_id}")
-    return {"status": data["status"]}
+    out: dict[str, Any] = {"status": data["status"]}
+    try:  # a workflow step waits on this job: move the run on now, not at its next poll
+        woke = await wf_runner.wake_for_job(pool, str(job_id), str(data["status"]))
+        if woke:
+            out["woke_run"] = woke
+    except Exception:
+        log.exception("could not wake the workflow run of job %s", job_id)
+    return out
 
 
 async def handle_link_trace(pool: asyncpg.Pool, kap: KapClient, settings: Settings, job: queue.Job) -> dict[str, Any]:

@@ -1,6 +1,7 @@
 """Workflow runs on the job queue.
 
-  wf_tick  {run_id}  one tick of a run (a new delayed job each time, no sleeping):
+  wf_tick  {run_id, wake?}  one tick of a run (a new delayed job each time, no sleeping); wake: enqueued
+                     at once when a KAP job of the run calls back (it does not schedule the next tick)
                      1. follow the KAP jobs of running agent steps (retries, step time-outs)
                      2. human steps past their time limit
                      3. start every step that became ready; platform steps (router,
@@ -20,6 +21,7 @@ Step settings from the designer that are honoured:
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
@@ -223,7 +225,11 @@ class Tick:
         n = self.nodes[nid]
         p = self.p(nid)
         ins = graph.inputs_of(self.cfg, self.steps, nid)
-        request = self.run["input"]
+        # the request with the conversation so far (an application's run); the bare message for rule-based routing
+        request = graph.with_context(self.run["input"], self.run.get("context"))
+        if n[1] in ("agent", "aggregate"):
+            # a router hands on the request itself: it is already the prompt's first line
+            ins = [x for x in ins if not (self.steps[x[0]].kind == "router" and x[2] in (self.run["input"], request))]
         if s.seq is None:
             await self.set_step(nid, seq=self.next_seq(), started_at=_now())
         kind = n[1]
@@ -263,7 +269,7 @@ class Tick:
         by = p.get("by") or "Rule-based conditions"
         passthrough = graph.combine(ins, self.entry_id) or request
         if by == "Rule-based conditions":
-            target, why = graph.route_by_rule(self.cfg, nid, request)
+            target, why = graph.route_by_rule(self.cfg, nid, self.run["input"])
         else:
             try:
                 target, why = await decide.route_by_model(await self.model(), request, options)
@@ -342,14 +348,19 @@ class Tick:
         if out and out.status == "done":
             return await self.end("succeeded", answer=out.output or "")
         if any(s.status == "running" for s in self.steps.values()):
-            return await self.keep("running", self.settings.eval_poll_s)
+            return await self.keep("running", self.poll_s)
         if any(s.status == "waiting" for s in self.steps.values()):
             return await self.keep("waiting", WAITING_POLL_S)
         if any(s.status == "pending" and s.note and s.note.startswith("KAP is busy") for s in self.steps.values()):
-            return await self.keep("running", self.settings.eval_poll_s)
+            return await self.keep("running", self.poll_s)
         failed = [s for s in self.steps.values() if s.status == "failed"]
         error = "; ".join(f"{s.label}: {s.note}" for s in failed) or "The workflow could not reach its output (check the connections)."
         return await self.end("failed", answer=self.explanation(error), error=error)
+
+    @property
+    def poll_s(self) -> float:
+        """A user waits on a run an application started: check its KAP jobs more often."""
+        return self.settings.app_poll_s if self.run.get("trigger") == "app" else self.settings.eval_poll_s
 
     def check_duration(self) -> None:
         """limits.dur covers the automatic steps; it is not applied while a person reviews."""
@@ -379,12 +390,16 @@ class Tick:
         return {"status": status, "next_in_s": delay, "polls": polls}
 
 
-async def tick(pool: Any, kap: KapClient, settings: Settings, run_id: str) -> dict[str, Any]:
+async def tick(pool: Any, kap: KapClient, settings: Settings, run_id: str, wake: bool = False) -> dict[str, Any]:
+    """One tick. The regular ticks form a chain (each enqueues the next); a wake tick
+    (a KAP job of the run finished) runs at once and never enqueues one, so the chain stays single."""
     st = SERVICES.store(pool)
     run = await st.get_run(None, run_id)
     if run is None or run["status"] not in ACTIVE:
         return {"skipped": "run is not active"}
     if not await st.try_lease(run_id, settings.lease_s):
+        if not wake:  # keep the chain alive: a wake tick holds the run for a moment
+            await enqueue_tick(pool, run, f"busy:{uuid.uuid4().hex[:12]}", 1)
         return {"skipped": "another tick is running"}
     t = Tick(st, kap, settings, run, await st.steps(run_id))
     try:
@@ -392,16 +407,30 @@ async def tick(pool: Any, kap: KapClient, settings: Settings, run_id: str) -> di
     finally:
         await t.close()
         await st.release(run_id)
-    if out.get("status") in ("running", "waiting"):
+    if out.get("status") in ("running", "waiting") and not wake:
         await enqueue_tick(pool, run, str(out["polls"]), out["next_in_s"])
     return out
 
 
+async def wake_for_job(pool: Any, job_id: str, status: str) -> str | None:
+    """After a KAP callback: tick the run waiting on this job now instead of at its next poll."""
+    run = await SERVICES.store(pool).active_run_for_job(job_id)
+    if run is None:
+        return None
+    await queue.enqueue(pool, "wf_tick", {"run_id": run["id"], "wake": True}, tenant_id=run["tenant_id"], priority=1,
+                        idempotency_key=f"wfwake:{run['id']}:{job_id}:{status}", max_attempts=1)
+    return run["id"]
+
+
 async def handle_wf_tick(pool: Any, kap: KapClient, settings: Settings, job: queue.Job) -> dict[str, Any]:
     run_id = job.payload["run_id"]
+    wake = bool(job.payload.get("wake"))
     try:
-        return await tick(pool, kap, settings, run_id)
+        return await tick(pool, kap, settings, run_id, wake=wake)
     except Exception as exc:
+        if wake:  # the regular tick chain is still there and retries; a failed wake never fails the run
+            log.warning("wake tick of workflow run %s failed: %s", run_id, exc)
+            return {"skipped": f"wake tick failed: {type(exc).__name__}"}
         final = job.attempts >= job.max_attempts or (isinstance(exc, KapError) and exc.status < 500 and exc.status != 429)
         if final:
             log.exception("workflow run %s failed", run_id)

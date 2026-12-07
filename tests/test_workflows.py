@@ -269,6 +269,9 @@ def test_validator_failure_goes_to_fallback(env):
     v = next(s for s in r["steps"] if s["node_id"] == "v")
     assert v["status"] == "failed" and v["note"] == "Numbers match the source data: failed. 4.71 is not in the results"
     assert r["status"] == "succeeded" and r["fallback_used"] and r["answer"] == runner.TEMPLATE
+    o = r["outcome"]
+    assert o["verified"] is False and o["fallback"] is True and o["by"] == ["Fallback"] and [p["text"] for p in o["parts"]] == [runner.TEMPLATE]
+    assert o["checks"] == [{"step": "v", "label": "Numeric verifier", "passed": False, "note": v["note"]}]
     rule = env["model"].calls[0][1]["content"]
     assert "Every number in the answer appears in" in rule and "[ind_agent] Inflation was 4.71%." in rule
 
@@ -280,6 +283,66 @@ def test_validator_failure_goes_to_fallback(env):
     tick(env, run["id"])
     r = get(env, run["id"])
     assert r["status"] == "succeeded" and r["answer"] == "Inflation was 4.17%." and st(r)["fb"] == "skipped"
+    o = r["outcome"]
+    assert o["verified"] is True and o["fallback"] is False and o["by"] == ["ind_agent"]
+    assert o["parts"] == [{"step": "v", "label": "Numeric verifier", "kind": "review", "by": ["ind_agent"], "text": "Inflation was 4.17%."}]
+
+
+# ---------------------------------------------------------------- application runs (e.g. Ask AI)
+CTX = "User: What was inflation in February 2026?\nAssistant: Inflation in February 2026 was 3.9%."
+META = {"source": "askai", "session_id": "s-1", "message_id": "m-1"}
+
+
+def test_app_run_context_meta_and_outcome(env):
+    kap = env["kap"]
+    c = {**ROUTED, "np": {"r": {"by": "writer"}}}
+    run = start(env, c, input="And in March?", trigger="app", context=CTX, meta=META, created_by="askai")
+    assert run["trigger"] == "app" and run["meta"] == META and run["context"] == CTX
+    tick(env, run["id"])
+    routing = env["model"].calls[0][1]["content"]
+    assert "Conversation so far (for context only):\n" + CTX in routing and "Current message (answer this one):\nAnd in March?" in routing
+    prompt = kap.open_jobs("ind_agent")[0]["user_prompt"]
+    assert prompt == graph.with_context("And in March?", CTX)  # once, without the router's copy of the request
+    kap.finish("ind_agent", "Inflation in March 2026 was 4.17%.")
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    assert r["status"] == "succeeded" and r["answer"] == "Inflation in March 2026 was 4.17%."
+    o = r["outcome"]
+    assert o["parts"] == [{"step": "ind", "label": "ind_agent", "kind": "agent", "by": ["ind_agent"], "text": r["answer"]}]
+    assert o["route"] == [{"step": "r", "label": "Router", "to": ["ind_agent"]}] and o["checks"] == [] and o["verified"] is None and o["fallback"] is False
+
+    q = lambda **p: env["c"].get(f"{BASE}/workflow-runs", params=p, headers=AUTH).json()  # noqa: E731
+    start(env, SEQ)  # a test run: not an application's
+    assert q(trigger="app")["total"] == 1 and q(session_id="s-1")["items"][0]["meta"] == META and q(session_id="s-2")["total"] == 0
+    assert q()["total"] == 2 and "context" not in q()["items"][0] and "outcome" not in q()["items"][0]
+
+    # rule-based routing reads the current message only, not the conversation
+    run = start(env, ROUTED, input=Q, trigger="app", context="User: tell me about the national strategy documents and policy", meta=META)
+    tick(env, run["id"])
+    assert st(get(env, run["id"]))["ind"] == "running"
+
+    bad = env["c"].post(f"{BASE}/workflow-runs", json={"workflow_id": "test_wf", "input": Q, "trigger": "app", "meta": {"session_id": "x" * 600}}, headers=AUTH)
+    assert bad.status_code == 422
+
+
+def test_outcome_of_parallel_parts():
+    c = cfg(
+        [["in", "entry", "", ""], ["a", "agent", "ind_agent", ""], ["b", "agent", "doc_agent", ""], ["out", "output", "", ""]],
+        [["in", "a", "par", "", ""], ["in", "b", "par", "", ""], ["a", "out", "seq", "", ""], ["b", "out", "seq", "", ""]],
+    )
+    steps = {n[0]: Step(n[0], n[1], graph.label_of(n), status="done") for n in c["nodes"]}
+    steps["a"].output, steps["b"].output, steps["out"].output = "SCEAI: 4.17%", "Oxford: 4.2%", "joined"
+    o = graph.outcome(c, steps)
+    assert [(p["label"], p["text"]) for p in o["parts"]] == [("ind_agent", "SCEAI: 4.17%"), ("doc_agent", "Oxford: 4.2%")]
+    assert o["by"] == ["ind_agent", "doc_agent"] and o["verified"] is None
+    assert o["complete"] is True
+    # still going: the branch that finished is reported, the other is not yet
+    steps["out"].status, steps["out"].output, steps["b"].status, steps["b"].output = "pending", None, "running", None
+    o = graph.outcome(c, steps)
+    assert o["complete"] is False and [p["label"] for p in o["parts"]] == ["ind_agent"]
+    steps["out"].status = "skipped"  # a run that ended without an answer has no parts
+    assert graph.outcome(c, steps)["parts"] == []
+    assert graph.with_context("Q", None) == "Q" and graph.with_context("Q", "  ") == "Q"
 
 
 def test_human_review(env):
@@ -361,3 +424,65 @@ def test_lease_and_tick_failure(env, monkeypatch):
         asyncio.run(runner.handle_wf_tick(env["pool"], env["kap"], env["settings"], job))
     r = get(env, run["id"])
     assert r["status"] == "failed" and r["error"] == "RuntimeError: database went away"
+    # a failed wake tick leaves the run alone (the regular chain retries)
+    run2 = start(env, SEQ)
+    wake = queue.Job(id=None, tenant_id=None, kind="wf_tick", payload={"run_id": run2["id"], "wake": True}, attempts=1, max_attempts=1)
+    assert asyncio.run(runner.handle_wf_tick(env["pool"], env["kap"], env["settings"], wake))["skipped"].startswith("wake tick failed")
+    assert get(env, run2["id"])["status"] == "queued"
+
+
+def test_run_data_from_traces(env):
+    kap, db = env["kap"], env["db"]
+    run = start(env, SEQ, trigger="app")
+    tick(env, run["id"])
+    j1 = kap.finish("ind_agent", '{"answer": "Inflation was 4.17% in March 2026."}')
+    tick(env, run["id"])
+    j2 = kap.finish("writer", "Inflation was 4.17% in March 2026.")
+    tick(env, run["id"])
+    assert get(env, run["id"])["status"] == "succeeded"
+    assert "data" not in get(env, run["id"])["outcome"]  # only on request
+    value = {"tool": "get_indicator_value", "input": {"indicator_id": "cms.ab.m.overall", "period_start": "2026-03-01"}, "output": {"value": "4.17", "unit": "%"}}
+    db["job_data"] = {j1["id"]: {"ready": True, "tools": [value]}, j2["id"]: {"ready": False, "tools": []}}
+    url = f"{BASE}/workflow-runs/{run['id']}?include=data"
+    d = env["c"].get(url, headers=AUTH).json()["outcome"]["data"]
+    assert d["ready"] is False and [s["label"] for s in d["steps"]] == ["ind_agent", "writer"]
+    assert d["steps"][0]["tools"] == [value] and d["steps"][0]["job_id"] == j1["id"]
+    db["job_data"][j2["id"]]["ready"] = True
+    db["job_data"][j1["id"]]["tools"].append({"tool": "get_time_series", "input": {}, "output": "x" * 70_000})
+    d = env["c"].get(url, headers=AUTH).json()["outcome"]["data"]
+    assert d["ready"] is True and d["steps"][0]["tools"][1] == {"tool": "get_time_series", "input": {}, "output": None, "truncated": True}
+
+
+def test_busy_lease_keeps_the_chain_alive(env):
+    run = start(env, SEQ)
+    env["db"]["leases"][run["id"]] = True
+    n = len(env["pool"].enqueued)
+    tick(env, run["id"])
+    assert len(env["pool"].enqueued) == n + 1 and env["pool"].enqueued[-1]["idempotency_key"].startswith(f"wftick:{run['id']}:busy:")
+    asyncio.run(runner.tick(env["pool"], env["kap"], env["settings"], run["id"], wake=True))
+    assert len(env["pool"].enqueued) == n + 1  # a wake tick never enqueues
+
+
+def test_app_runs_poll_faster(env):
+    s = env["settings"]
+    test_run = start(env, SEQ)
+    assert tick(env, test_run["id"])["next_in_s"] == s.eval_poll_s
+    app_run = start(env, SEQ, trigger="app", meta={"source": "askai"})
+    assert tick(env, app_run["id"])["next_in_s"] == s.app_poll_s < s.eval_poll_s
+
+
+def test_kap_callback_wakes_the_run(env):
+    kap, pool = env["kap"], env["pool"]
+    run = start(env, SEQ)
+    tick(env, run["id"])
+    job = kap.finish("ind_agent", '{"answer": "Inflation was 4.17% in March 2026."}')
+    assert asyncio.run(runner.wake_for_job(pool, "no-such-job", "succeeded")) is None
+    assert asyncio.run(runner.wake_for_job(pool, job["id"], "succeeded")) == run["id"]
+    w = pool.enqueued[-1]
+    assert w["kind"] == "wf_tick" and w["payload"] == {"run_id": run["id"], "wake": True} and w["idempotency_key"] == f"wfwake:{run['id']}:{job['id']}:succeeded"
+    n = len(pool.enqueued)
+    out = asyncio.run(runner.tick(pool, kap, env["settings"], run["id"], wake=True))
+    assert out["status"] == "running" and st(get(env, run["id"]))["a"] == "done" and st(get(env, run["id"]))["b"] == "running"
+    assert len(pool.enqueued) == n  # the chain's own next tick is still scheduled; the wake adds none
+    # the job of a finished step no longer wakes anything
+    assert asyncio.run(runner.wake_for_job(pool, job["id"], "succeeded")) is None

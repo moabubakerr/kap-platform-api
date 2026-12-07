@@ -44,7 +44,8 @@ class MemoryWfStore:
     async def create_run(self, tenant_id, fields, steps):
         rid = str(uuid.uuid4())
         self.db["runs"][rid] = {"id": rid, "tenant_id": tenant_id, "workflow_id": fields["workflow_id"], "workflow_name": fields.get("workflow_name"), "version": fields["version"],
-                                "trigger": fields.get("trigger") or "test", "input": fields["input"], "cfg": copy.deepcopy(fields["cfg"]), "agents": dict(fields.get("agents") or {}),
+                                "trigger": fields.get("trigger") or "test", "input": fields["input"], "context": fields.get("context"), "meta": dict(fields.get("meta") or {}),
+                                "cfg": copy.deepcopy(fields["cfg"]), "agents": dict(fields.get("agents") or {}),
                                 "status": "queued", "answer": None, "error": None, "fallback_used": False, "agent_jobs": 0, "polls": 0, "created_by": fields.get("created_by"),
                                 "created_at": now(), "started_at": None, "finished_at": None}
         self.db["steps"][rid] = {s.node_id: copy.deepcopy(s) for s in steps}
@@ -54,8 +55,10 @@ class MemoryWfStore:
         r = self.db["runs"].get(run_id)
         return copy.deepcopy(r) if r and (tenant_id is None or r["tenant_id"] == tenant_id) else None
 
-    async def list_runs(self, tenant_id, workflow_id, limit, offset):
-        rs = sorted((r for r in self.db["runs"].values() if r["tenant_id"] == tenant_id and (workflow_id is None or r["workflow_id"] == workflow_id)), key=lambda r: r["created_at"], reverse=True)
+    async def list_runs(self, tenant_id, workflow_id, limit, offset, trigger=None, session_id=None):
+        rs = sorted((r for r in self.db["runs"].values() if r["tenant_id"] == tenant_id and (workflow_id is None or r["workflow_id"] == workflow_id)
+                     and (trigger is None or r["trigger"] == trigger) and (session_id is None or (r.get("meta") or {}).get("session_id") == session_id)),
+                    key=lambda r: r["created_at"], reverse=True)
         out = []
         for r in rs[offset:offset + limit]:
             steps = sorted(self.db["steps"][r["id"]].values(), key=lambda s: (s.seq is None, s.seq or 0, s.node_id))
@@ -74,6 +77,13 @@ class MemoryWfStore:
     async def release(self, run_id):
         self.db["leases"].pop(run_id, None)
 
+    async def active_run_for_job(self, job_id):
+        for rid, steps in self.db["steps"].items():
+            r = self.db["runs"][rid]
+            if r["status"] in ("queued", "running", "waiting") and any(s.job_id == job_id and s.status == "running" for s in steps.values()):
+                return {"id": rid, "tenant_id": r["tenant_id"]}
+        return None
+
     async def steps(self, run_id):
         return copy.deepcopy(self.db["steps"][run_id])
 
@@ -87,6 +97,9 @@ class MemoryWfStore:
 
     async def trace(self, job_id):
         return None
+
+    async def job_data(self, job_id):
+        return copy.deepcopy(self.db.setdefault("job_data", {}).get(job_id, {"ready": True, "tools": []}))
 
 
 class FakeWfKap:

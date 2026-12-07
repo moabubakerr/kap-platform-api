@@ -96,6 +96,7 @@ class Settings(BaseSettings):
 
     # Evaluations
     eval_poll_s: int = 5  # how often a run checks its KAP jobs
+    app_poll_s: float = 1.0  # workflow runs an application started (a user waits): check their KAP jobs this often
     eval_job_wait_s: int = 900  # one question: give up on its KAP job after this long
     eval_trace_wait_s: int = 90  # after a job finishes: wait this long for its trace before scoring without it
     eval_max_parallel: int = 4  # upper bound for a run's "parallel" option (KAP jobs in flight per run)

@@ -234,6 +234,14 @@ def int_or(value: Any, default: int) -> int:
         return default
 
 
+def with_context(request: str, context: str | None) -> str:
+    """The request as the router, agents and checks see it: with the conversation so far, when the caller sent one."""
+    context = (context or "").strip()
+    if not context:
+        return request
+    return f"Conversation so far (for context only):\n{context}\n\nCurrent message (answer this one):\n{request}"
+
+
 def agent_prompt(request: str, inputs: list[tuple[str, str, str]], entry_id: str) -> str:
     earlier = [(label, text) for nid, label, text in inputs if nid != entry_id]
     if not earlier:
@@ -257,3 +265,66 @@ def combine(inputs: list[tuple[str, str, str]], entry_id: str) -> str:
     if len(texts) == 1:
         return texts[0][1]
     return "\n\n".join(f"### {label}\n{text}" for label, text in texts)
+
+
+# ---------------------------------------------------------------- what produced the answer
+PASS_THROUGH = ("router", "review")  # steps that hand on an earlier step's text
+
+
+def outcome(cfg: Mapping[str, Any], steps: Mapping[str, Step]) -> dict[str, Any]:
+    """How a run answered, for applications that show the answer (and for the console):
+
+      complete  whether the output step ran (the parts are then the whole answer)
+      parts     one entry per input of the output step (several when branches run in parallel, e.g.
+                SCEAI and Oxford): {step, label, kind, by: [labels of the agent / fallback steps whose
+                text it is], text}; the run's answer joins them as "### label" sections. While the
+                run is going, the inputs that have finished so far
+      by        labels of the agent and fallback steps the answer comes from
+      route     routers that decided: {step, label, to: [labels]}
+      checks    validator steps that ran: {step, label, passed, note}
+      verified  True when checks ran and all passed, False when one failed, None when none ran
+      fallback  True when a fallback step produced (part of) the answer
+    """
+    nodes = {n[0]: n for n in nodes_of(cfg)}
+    entry = next((n[0] for n in nodes.values() if n[1] == "entry"), "")
+
+    def origin(nid: str, seen: set[str]) -> list[str]:
+        if nid in seen or nid not in steps:
+            return []
+        seen.add(nid)
+        s = steps[nid]
+        if s.kind in PASS_THROUGH:
+            return [o for src, _, _ in inputs_of(cfg, steps, nid) if src != entry for o in origin(src, seen)]
+        return [nid] if s.kind in ("agent", "aggregate", "fallback") else []
+
+    out = next((s for s in steps.values() if s.kind == "output"), None)
+    parts = []
+    # While the run is still going, the parts whose branch has finished (a SCEAI branch is shown
+    # before the slower Oxford one); `complete` says whether the Answer step has run.
+    if out is not None and (out.status == "done" or out.status in ("pending", "running")):
+        for src, label, text in inputs_of(cfg, steps, out.node_id):
+            if src == entry:
+                continue
+            by = list(dict.fromkeys(origin(src, set())))
+            parts.append({"step": src, "label": label, "kind": steps[src].kind, "by": [steps[b].label for b in by], "text": text})
+    by_ids = list(dict.fromkeys(b for p in parts for b in p["by"]))
+    routes = [
+        {"step": s.node_id, "label": s.label, "to": [label_of(nodes[t]) if t in nodes else t for t in (s.chosen or [])]}
+        for s in sorted(steps.values(), key=lambda s: (s.seq is None, s.seq or 0))
+        if s.kind == "router" and s.status == "done"
+    ]
+    checks = [
+        {"step": s.node_id, "label": s.label, "passed": s.status == "done", "note": s.note}
+        for s in sorted(steps.values(), key=lambda s: (s.seq is None, s.seq or 0))
+        if s.kind == "review" and not is_human(cfg, nodes.get(s.node_id, [s.node_id, s.kind])) and s.status in ("done", "failed")
+    ]
+    fallback = any(p["kind"] == "fallback" or any(steps[b].kind == "fallback" for b in origin(p["step"], set())) for p in parts)
+    return {
+        "complete": out is not None and out.status == "done",
+        "parts": parts,
+        "by": by_ids,
+        "route": routes,
+        "checks": checks,
+        "verified": None if not checks else all(c["passed"] for c in checks),
+        "fallback": fallback,
+    }

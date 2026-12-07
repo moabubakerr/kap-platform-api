@@ -24,6 +24,7 @@ def version_of(doc: dict[str, Any], v: str | None) -> dict[str, Any] | None:
 async def start_run(
     st: Any, kap: KapClient, pool: Any, tenant_id: str, workflow_id: str, input: str, *,
     version: str | None = None, cfg: dict[str, Any] | None = None, trigger: str = "test", created_by: str | None = None,
+    context: str | None = None, meta: dict[str, Any] | None = None,
 ) -> str:
     """Create the run and its steps and queue the first tick. Returns the run id; raises StartRefused."""
     w = await st.get_workflow(tenant_id, workflow_id)
@@ -46,7 +47,8 @@ async def start_run(
     steps = [graph.Step(n[0], n[1], graph.label_of(n)) for n in graph.nodes_of(cfg)]
     rid = await st.create_run(tenant_id, {
         "workflow_id": workflow_id, "workflow_name": doc.get("n") or workflow_id, "version": ver.get("v") or "?",
-        "trigger": trigger, "input": input.strip(), "cfg": cfg, "agents": {k: agents[k] for k in used}, "created_by": created_by,
+        "trigger": trigger, "input": input.strip(), "context": (context or "").strip() or None, "meta": meta or {},
+        "cfg": cfg, "agents": {k: agents[k] for k in used}, "created_by": created_by,
     }, steps)
     await runner.enqueue_tick(pool, {"id": rid, "tenant_id": tenant_id}, "start")
     return rid
