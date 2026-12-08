@@ -853,3 +853,25 @@ def test_indicator_details_attaches_sceai_published_changes(env):
                                "quarterly_yoy_percent": Decimal("2.9"), "quarterly_qoq_percent": Decimal("-0.44")}]
     d, prompt = details_run(env)
     assert d["note"].endswith("; SCEAI's published changes for 1 value") and '"yoy_pct": "2.9"' in prompt and '"prev_pct": "-0.44"' in prompt
+
+
+def test_question_rewrite_is_a_step_of_its_own(env):
+    kap, model = env["kap"], env["model"]
+    model.route, model.rewrite_to = 1, "In short, what was the share of non-hydrocarbon exports in 2019?"
+    c = cfg([["in", "entry", "Request", ""], ["q", "tool", "Question rewrite", "rewrite_question"], ["r", "router", "Router", ""],
+             ["ind", "agent", "ind_agent", ""], ["doc", "agent", "doc_agent", ""], ["out", "output", "Answer", ""]],
+            [["in", "q", "seq", "", ""], ["q", "r", "seq", "", ""], ["r", "ind", "cond", "inflation, prices, indicators", ""],
+             ["r", "doc", "cond", "strategy | documents", ""], ["ind", "out", "seq", "", ""], ["doc", "out", "seq", "", ""]],
+            np={"r": {"by": "Model"}})
+    run = start(env, c, input="in short", context="User: What was the share of non-hydrocarbon exports in 2019?\nAssistant: 32.0%.", trigger="app")
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    q = next(s for s in r["steps"] if s["node_id"] == "q")
+    assert q["status"] == "done" and q["output"] == model.rewrite_to and q["note"] == f'Read as: "{model.rewrite_to}".'
+    assert r["question"] == model.rewrite_to and model.rewrite_to in kap.open_jobs("ind_agent")[0]["user_prompt"]
+    assert "### Router" not in kap.open_jobs("ind_agent")[0]["user_prompt"]  # the question is the prompt's first line, not an earlier result
+    # no conversation: passed on as it is
+    run = start(env, c, input="What is inflation?")
+    tick(env, run["id"])
+    q = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "q")
+    assert q["output"] == "What is inflation?" and q["note"] == "No conversation so far; passed on unchanged."

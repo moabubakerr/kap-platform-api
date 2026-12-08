@@ -196,7 +196,9 @@ def test_router_examples_point_at_its_paths(build):
     cfg = build()["cfg"]
     r1 = cfg["np"]["r1"]
     options = graph.route_options(cfg, "r1")
-    assert r1["rewrite"] == "true" and len(decide.examples_of(r1["examples"], options)) == len(setup.ROUTER_EXAMPLES)
+    assert len(decide.examples_of(r1["examples"], options)) == len(setup.ROUTER_EXAMPLES)
+    # the follow-up is rewritten by its own step, before the router (shown in the designer and the run)
+    assert ["in", "q1", "seq", "", ""] in cfg["edges"] and ["q1", "r1", "seq", "", ""] in cfg["edges"] and "rewrite" not in r1
 
 
 def test_regression_set_parses_and_runs_on_ask_ai_only():

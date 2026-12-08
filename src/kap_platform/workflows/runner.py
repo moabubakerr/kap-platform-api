@@ -22,6 +22,7 @@ Step settings from the designer that are honoured:
   validator           check, onFail (Use the fallback | Stop and return an explanation), rewrite (times a failed answer
                       goes back, with the reason, to the platform agent step that wrote it; default 0)
   tool (indicator_series)  collection (KAP collection name, default askai_indicators), max (newest values kept)
+  tool (rewrite_question)  with a conversation so far, the message as a standalone question for every later step
   tool (indicator_details) source (the platform's PostgreSQL source holding SCEAI's catalogue, default scai_indicators)
   human review        tl, late (Reject the result | Escalate… → keeps waiting; escalation is not available)
   fallback            action (Return a template answer | Hand over to a human reviewer | Stop …), text
@@ -319,6 +320,12 @@ class Tick:
             await self.details_step(nid, ins)
         elif kind == "tool" and graph.platform_tool(n) == "economy_overview":
             await self.overview_step(nid)
+        elif kind == "tool" and graph.platform_tool(n) == "rewrite_question":
+            read_as = await self.rewrite()
+            note = (read_as.strip() if read_as else
+                    "Already a standalone question; passed on unchanged." if (self.run.get("context") or "").strip() else
+                    "No conversation so far; passed on unchanged.")
+            await self.finish_step(nid, self.question, note)
         elif kind == "tool":
             await self.fail_step(nid, "Tool steps cannot run on their own; KAP runs tools inside agents.", "Stop the workflow")
         else:

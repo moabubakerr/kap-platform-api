@@ -70,7 +70,7 @@ COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are give
 2. State ONLY numbers in the payload. Round each to the indicator's "decimals" places when it has them (SCEAI's catalogue; the cards under the answer use the same), otherwise to 2; round half up; keep whole numbers whole. Do not recompute, average or estimate.
 3. Introduce no number, date or country that is not in the payload. Do not claim data is missing for anything the payload does not mention. If "not_found" is set, do not just say you could not confirm it: explain in one or two plain sentences what SCEAI's data does not have and why, in the words of "not_found", and what the user can ask instead (the frequency, period or indicator it names). Rule 8 is the exception.
 4. Give the period and unit with every figure; write the unit exactly as the indicator's "unit" (in Arabic its "unit_ar" when there is one): "Bn QAR" means billions: write the figure followed by "Bn QAR", never by "QAR" alone; mention the target when there is one; only when a value has "flag": "needs review", say it is under review (in Arabic: «قيد المراجعة»). Write the period as a reader says it, from the indicator's "frequency" (or a value's "period_type"), never from the date alone: the date is the period's first day. Frequency M (month): YYYY-04-01 is "April YYYY". Q (quarter): YYYY-01-01 is "Q1 YYYY", YYYY-04-01 "Q2 YYYY", YYYY-07-01 "Q3 YYYY", YYYY-10-01 "Q4 YYYY". A (year): YYYY-01-01 is "YYYY", never "January YYYY". (YYYY stands for the year in the payload.)
-5. Be direct and short. No "Sources:" section.
+5. Be direct and short. No "Sources:" section. When the user asks for it briefly ("in short", "briefly", "summarise", «باختصار»), one or two sentences with only the main figure.
 6. For a trend (the payload's "result" kind is "trend", or one indicator has more than four values), do NOT list every period: the chart and the table under the answer show them. Write two or three sentences using the indicator's "summary", which was computed for you: its "first" and "last" values with their periods, its "highest" and "lowest" with their periods, and the overall direction in words (rose, fell, or stayed in a narrow range). Never pick the highest, lowest, first or last out of "values" yourself; use "summary". A change may be stated only as the summary's "change" (in the unit) or "change_pct" (in %). When the question asks only for the highest or the lowest, give that one and its period first. For a comparison of two periods, give both values and the summary's change.
 7. For a definition (the "result" kind is "definition"): say in one or two sentences what the indicator measures, using the payload's "definition" (in Arabic its "definition_ar" when there is one) and otherwise only its name and unit, then give its latest value with period and unit.
 8. When "not_found" says the data has another frequency than the question asked for (e.g. monthly figures for a quarter), say so in one short sentence, then answer from the values given.
@@ -155,9 +155,9 @@ ROUTER_EXAMPLES = [
 
 
 def router_np(ids: dict) -> dict:
-    """The router: decided by the model, the follow-up rewritten as a standalone question first, with examples."""
+    """The router: decided by the model, with examples (the follow-up is rewritten by the Question rewrite step before it)."""
     examples = "\n".join(f"{q} => {ids[kind]}" for q, kind in ROUTER_EXAMPLES if kind in ids)
-    return {"by": "Model", "def": "Out of scope", "rewrite": "true", "examples": examples}
+    return {"by": "Model", "def": "Out of scope", "examples": examples}
 
 
 # ------------------------------------------------------------------ HTTP
@@ -653,7 +653,7 @@ PLATFORM_NP = {**AGENT_NP, "run": "platform", "lang": "request"}  # reply in the
 
 
 def wf_main() -> dict:
-    nodes = [["in", "entry", "Request", "Chat"], ["r1", "router", "Router", "Conditional"],
+    nodes = [["in", "entry", "Request", "Chat"], ["q1", "tool", "Question rewrite", "rewrite_question"], ["r1", "router", "Router", "Conditional"],
              ["a1", "agent", "askai_about_agent", ""], ["a2", "agent", "askai_articles_agent", ""],
              ["a3", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
              ["o1", "tool", "Economy overview", "economy_overview"], ["d1", "tool", "Indicator details", "indicator_details"],
@@ -661,7 +661,8 @@ def wf_main() -> dict:
              ["v1", "review", "Numeric verifier", "Validation"], ["a5", "agent", "askai_followup_agent", ""],
              ["f1", "fallback", "Out of scope", "Fallback"], ["f2", "fallback", "Not confirmed fallback", "Fallback"],
              ["out", "output", "Answer", ""]]
-    edges = [["in", "r1", "seq", "", ""],
+    # the follow-up rewritten as a standalone question first (its own step: shown in the designer and the run)
+    edges = [["in", "q1", "seq", "", ""], ["q1", "r1", "seq", "", ""],
              ["r1", "a1", "cond", COND_ABOUT, ""], ["r1", "a2", "cond", COND_ARTICLES, ""],
              ["r1", "a3", "cond", COND_DATA, ""], ["r1", "o1", "cond", COND_OVERVIEW, ""], ["r1", "f1", "cond", COND_OTHER, ""],
              # an overview: the headline indicators, read on the platform (no KAP job), then the same details and composer
@@ -681,14 +682,14 @@ def wf_main() -> dict:
            "a5": {**PLATFORM_NP, "onErr": "Continue without this result"},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
            "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}}
-    pos = {"in": [8, 220], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [640, 260], "o1": [640, 360], "d1": [860, 260], "a4": [1080, 260],
+    pos = {"in": [8, 220], "q1": [104, 330], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [640, 260], "o1": [640, 360], "d1": [860, 260], "a4": [1080, 260],
            "v1": [1300, 260], "a5": [1300, 340], "f1": [420, 400], "f2": [1300, 420], "out": [1520, 220]}
     return {"n": "Ask AI", "purpose": "Answers ASK AI's questions: indicators, articles and questions about the assistant",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing", nodes, edges, np_, pos)}
 
 
 def wf_combined() -> dict:
-    nodes = [["in", "entry", "Request", "Chat"], ["r1", "router", "Router", "Conditional"],
+    nodes = [["in", "entry", "Request", "Chat"], ["q1", "tool", "Question rewrite", "rewrite_question"], ["r1", "router", "Router", "Conditional"],
              ["a1", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
              ["o1", "tool", "Economy overview", "economy_overview"], ["d1", "tool", "Indicator details", "indicator_details"],
              ["a3", "agent", "askai_composer_agent", ""], ["v1", "review", "SCEAI", "Validation"],
@@ -701,7 +702,8 @@ def wf_combined() -> dict:
     # submitted first held that slot while the SCEAI data step waited 5-18 s (its slow MCP tools). Now both
     # become ready in the same tick and the data step (earlier in the node list) is submitted first, so Ask AI
     # shows the SCEAI half as soon as it is ready and Oxford's after it.
-    edges = [["in", "r1", "seq", "", ""], ["r1", "ox", "seq", "", ""],
+    # the follow-up rewritten as a standalone question first (its own step: shown in the designer and the run)
+    edges = [["in", "q1", "seq", "", ""], ["q1", "r1", "seq", "", ""], ["r1", "ox", "seq", "", ""],
              ["r1", "a1", "cond", COND_DATA, ""], ["r1", "o1", "cond", COND_OVERVIEW, ""], ["r1", "a4", "cond", COND_ARTICLES, ""],
              ["o1", "d1", "seq", "", ""], ["o1", "f2", "fallback", "step fails", ""],
              ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
@@ -716,7 +718,7 @@ def wf_combined() -> dict:
            "ox": {**AGENT_NP, "lang": "request"}, "f4": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
            "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
-    pos = {"in": [8, 220], "r1": [200, 160], "a1": [420, 60], "s1": [640, 60], "o1": [640, 150], "d1": [860, 60], "a3": [1080, 60], "v1": [1300, 60], "a4": [420, 160],
+    pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "s1": [640, 60], "o1": [640, 150], "d1": [860, 60], "a3": [1080, 60], "v1": [1300, 60], "a4": [420, 160],
            "a5": [420, 250], "f3": [420, 340], "f2": [1300, 200], "ox": [420, 460], "f4": [860, 460], "out": [1520, 220]}
     return {"n": "Ask AI combined", "purpose": "SCEAI's answer and Oxford Economics' view side by side",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing · Parallel", nodes, edges, np_, pos)}
