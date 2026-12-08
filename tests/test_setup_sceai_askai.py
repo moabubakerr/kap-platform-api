@@ -108,6 +108,34 @@ def test_without_use_gateway_nothing_changes():
     assert setup.check_models(api, setup.DEFAULT_GATEWAY) and api.calls == []
 
 
+class IngestApi(RecordingApi):
+    def kap(self, method, path, body=None, params=None):
+        self.calls.append((method, path, body))
+        return {"items": []} if method == "GET" else {"id": "job-1"}
+
+
+def test_a_rerun_never_restarts_ingestion():
+    pipes = {"askai_ind_pipe": {"id": "p1"}, "askai_art_pipe": {"id": "p2"}}
+    colls = {"askai_indicators": {"id": "c1"}, "askai_articles": {"id": "c2"}}
+    api = IngestApi([])
+    setup.start_ingest(api, pipes, colls)
+    assert not [c for c in api.calls if c[0] == "POST"]
+    # a collection created in this run gets its first run; --ingest starts one for every collection
+    setup.start_ingest(api, pipes, {**colls, "askai_articles": {"id": "c2", "_created": True}})
+    assert [c[1] for c in api.calls if c[0] == "POST"] == ["pipelines/p2/run"]
+    api.calls.clear()
+    setup.start_ingest(api, pipes, colls, force=True)
+    assert [c[1] for c in api.calls if c[0] == "POST"] == ["pipelines/p1/run", "pipelines/p2/run"]
+
+
+def test_existing_data_sources_are_not_changed():
+    conns = [{"id": n, "name": n, "is_active": True, "settings": {"sync": {"interval": "P1D"}}, "config": {"bucket_name": "askai-poc"}}
+             for n in ("askai_ind_s3", "askai_art_s3")]
+    api = IngestApi(conns)
+    setup.ensure_connectors(api, "http://s3:9000", "a", "b")
+    assert [c for c in api.calls if c[0] == "PATCH"] == []
+
+
 def test_articles_are_checked_once_a_day():
     # KAP refuses sync intervals over 1 day ("less than or equal to 1 day")
     by = {s[0]: s for s in setup.SOURCES}

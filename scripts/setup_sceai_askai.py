@@ -317,14 +317,9 @@ def ensure_connectors(api: Api, endpoint: str, ak: str, sk: str) -> bool:
         when = "once a day (and on each pipeline run)" if interval == DAILY else f"every {interval}"
         if c and c.get("is_active", True):
             sel = ((c.get("settings") or {}).get("object_selector") or {})
-            ok(f"{name} exists (bucket {(c.get('config') or {}).get('bucket_name')}, prefix {sel.get('prefix')})")
             cur = ((c.get("settings") or {}).get("sync") or {}).get("interval")
-            if cur not in (interval, "PT24H" if interval == DAILY else interval):
-                try:
-                    api.kap("PATCH", f"connectors/{c['id']}", {"settings": {"sync": {"interval": interval}}})
-                    ok(f"{name} now checks the bucket {when} (was {cur})")
-                except ApiError as e:
-                    warn(f"{name}: could not change how often it checks the bucket ({e})")
+            # an existing data source is kept as it is: its interval may have been changed in the console
+            ok(f"{name} exists (bucket {(c.get('config') or {}).get('bucket_name')}, prefix {sel.get('prefix')}, checks every {cur}; kept as it is)")
         else:
             if not (ak and sk):
                 fail(f"{name}: no S3 keys (PLATFORM_S3_ACCESS_KEY / PLATFORM_S3_SECRET_KEY in .env, or --s3-access-key/--s3-secret-key)")
@@ -415,7 +410,7 @@ def ensure_collections(api: Api) -> dict[str, dict]:
             ok(f"{body['name']} exists (pipeline {c.get('pipeline_ref')}, sources {', '.join(c.get('connectors') or [])})")
         else:
             try:
-                c = api.kap("POST", "collections", body)
+                c = {**api.kap("POST", "collections", body), "_created": True}
                 ok(f"{body['name']} created")
             except ApiError as e:
                 fail(f"{body['name']}: {e}")
@@ -438,15 +433,20 @@ def file_states(api: Api, cid: str) -> dict[str, int]:
 PLAN = (("askai_indicators", "askai_ind_pipe", 3), ("askai_articles", "askai_art_pipe", 67))
 
 
-def start_ingest(api: Api, pipes: dict[str, dict], colls: dict[str, dict]) -> None:
+def start_ingest(api: Api, pipes: dict[str, dict], colls: dict[str, dict], force: bool = False) -> None:
+    """A run only for a collection created now (or with --ingest): a rerun never restarts
+    an ingestion someone paused or cancelled."""
     step("5. Ingestion runs (S3 files → collections)")
     if api.dry:
-        print("      [dry run] would start a run per collection (unless one is in progress)")
+        print("      [dry run] would start a run per new collection (all with --ingest)")
         return
     for cname, pname, _ in PLAN:
         c, p = colls.get(cname) or {}, pipes.get(pname) or {}
         if not (c.get("id") and p.get("id")):
             fail(f"{cname}: collection or pipeline missing")
+            continue
+        if not (c.get("_created") or force):
+            ok(f"{cname}: no new run (it exists already; pass --ingest to start one)")
             continue
         try:
             jobs = api.kap("GET", f"pipelines/{p['id']}/jobs", params={"collection_id": c["id"], "sort": "-created_at", "limit": 5})
@@ -841,6 +841,7 @@ def main() -> int:
     ap.add_argument("--eval-wait", type=float, default=60, help="minutes to wait for evaluation runs (0 = start them and exit)")
     ap.add_argument("--gate", type=float, default=0.8, help="pass rate reported as the publish gate (default 0.8)")
     ap.add_argument("--skip-eval", action="store_true")
+    ap.add_argument("--ingest", action="store_true", help="start an ingestion run for existing collections too (by default only new ones get a run)")
     ap.add_argument("--use-gateway", nargs="?", const=DEFAULT_GATEWAY, metavar="GATEWAY_URL",
                     help=f"point agent_default's base URL at platform-gateway (default {DEFAULT_GATEWAY}, as KAP reaches it), "
                          "so runs record tool results, traces and charts")
@@ -895,7 +896,7 @@ def main() -> int:
     ensure_connectors(api, endpoint, ak, sk)
     pipes = ensure_pipelines(api)
     colls = ensure_collections(api)
-    start_ingest(api, pipes, colls)
+    start_ingest(api, pipes, colls, a.ingest)
     ensure_agents(api)
     versions = ensure_workflows(api, publish=not a.draft)
     if a.dry_run:
@@ -915,7 +916,9 @@ def main() -> int:
         p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
                              env={**os.environ, "SETUP_PLATFORM_KEY": key, "PYTHONUNBUFFERED": "1"})  # the key stays out of the process list
         step("Background")
-        ok(f"waiting for ingestion, then a test run and the evaluation, in the background (pid {p.pid})")
+        what = "a test run and the evaluation (not waiting for ingestion)" if a.ingest_wait <= 0 else \
+            f"waiting up to {a.ingest_wait:.0f} min for ingestion, then a test run and the evaluation"
+        ok(f"{what}, in the background (pid {p.pid})")
         print(f"   follow it:  tail -f {a.log}")
 
     print(f"""
