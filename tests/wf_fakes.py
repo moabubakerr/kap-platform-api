@@ -108,6 +108,16 @@ class FakeWfKap:
         self.jobs: dict[str, dict[str, Any]] = {}
         self.order: list[str] = []
         self.busy = 0  # next N submits answer 429
+        self.collections = {"askai_indicators": "cccccccc-0000-4000-8000-0000000000c1"}
+        self.observations: dict[str, list[dict[str, Any]]] = {}  # external_id → KAP observations
+        self.observation_calls: list[tuple[str, str]] = []
+
+    async def collection_id(self, tenant_id, name):
+        return self.collections.get(name)
+
+    async def indicator_observations(self, tenant_id, collection_id, external_id, max_items=2000):
+        self.observation_calls.append((collection_id, external_id))
+        return copy.deepcopy(self.observations.get(external_id, []))
 
     def tenant(self, tenant_id):
         if tenant_id != SBX:

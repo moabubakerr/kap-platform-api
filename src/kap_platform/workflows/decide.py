@@ -1,11 +1,13 @@
-"""Steps the platform decides with the model server (no KAP agent): a router whose
-paths are chosen by the model, and a validator check. Each returns a result the
-runner stores; a model failure is a step failure with the reason.
+"""Steps the platform decides itself (no KAP agent): a router whose paths are chosen by
+the model, and validator checks — "Numbers match the source data" in code (every figure
+traced to the question or the earlier results), the others by the model. Each returns a
+result the runner stores; a model failure is a step failure with the reason.
 """
 from __future__ import annotations
 
 import json
 import re
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from .graph import CHECKS
@@ -39,6 +41,45 @@ async def route_by_model(model: Any, request: str, options: list[tuple[str, str]
     if not 0 <= i < len(options):
         raise ValueError(f"the model chose route {i + 1}, which does not exist")
     return options[i][0], str(data.get("reason") or "").strip()[:300]
+
+
+NUMBERS_CHECK = "Numbers match the source data"
+_ARABIC = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫٬", "01234567890123456789.,")
+_GROUP = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")  # 1,569,344 → 1569344
+_PERIOD = re.compile(r"(?<![A-Za-z0-9])[QH][1-4](?![0-9])", re.IGNORECASE)  # Q4 2025, 2025-Q4, H1
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+
+def numbers_in(text: str) -> list[str]:
+    """The figures in a text as plain digit strings (no grouping, no sign): years and dates included."""
+    t = _PERIOD.sub(" ", _GROUP.sub("", (text or "").translate(_ARABIC)))
+    return _NUMBER.findall(t)
+
+
+def _matches(figure: str, sources: set[Decimal]) -> bool:
+    """A figure matches a source value written in full or rounded to the figure's decimals."""
+    a = Decimal(figure)
+    step = Decimal(1).scaleb(a.as_tuple().exponent)
+    for e in sources:
+        try:
+            if e == a or e.quantize(step, rounding=ROUND_HALF_UP) == a:
+                return True
+        except InvalidOperation:  # a digit run too long to round (an id, not a figure)
+            continue
+    return False
+
+
+def check_numbers(answer: str, request: str, evidence: str) -> tuple[bool, str]:
+    """(passed, reason) for "Numbers match the source data", without a model: every figure in the answer
+    must be in the question or in the earlier steps' results (exactly, or rounded to the figure's decimals)."""
+    figures = list(dict.fromkeys(numbers_in(answer)))
+    if not figures:
+        return True, "the answer states no figures"
+    sources = {Decimal(n) for n in numbers_in(request) + numbers_in(evidence)}
+    wrong = [f for f in figures if not _matches(f, sources)]
+    if wrong:
+        return False, "not in the source data: " + ", ".join(wrong[:10])
+    return True, f"all {len(figures)} figures match the source data"
 
 
 async def check_answer(model: Any, check: str, request: str, answer: str, evidence: str) -> tuple[bool, str]:

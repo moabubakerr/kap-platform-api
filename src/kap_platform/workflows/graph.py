@@ -27,6 +27,9 @@ FINISHED = ("done", "failed", "skipped")
 OPEN = ("pending",)
 BUSY = ("running", "waiting")
 
+# tool steps the platform runs itself (a node's sub field names one); any other tool runs inside a KAP agent
+PLATFORM_TOOLS = {"indicator_series": "Indicator series"}
+
 CHECKS = {
     "Numbers match the source data": "Every number in the answer appears in, or follows directly from, the results of the earlier steps.",
     "Every statement has a citation": "Every factual statement in the answer names its source.",
@@ -76,6 +79,12 @@ def is_human(cfg: Mapping[str, Any], node: list[Any]) -> bool:
     return node[1] == "review" and props(cfg, node[0]).get("rt") == "human"
 
 
+def platform_tool(node: list[Any]) -> str | None:
+    """The platform tool a tool step runs (its sub field), or None for a tool only KAP agents can run."""
+    sub = str(node[3]) if len(node) > 3 and node[3] else ""
+    return sub if node[1] == "tool" and sub in PLATFORM_TOOLS else None
+
+
 # ---------------------------------------------------------------- checks before a run
 def problems(cfg: Mapping[str, Any], known_agents: Iterable[str]) -> list[str]:
     """Why this graph cannot run (empty = it can). Mirrors the designer's errors that matter at run time."""
@@ -93,7 +102,7 @@ def problems(cfg: Mapping[str, Any], known_agents: Iterable[str]) -> list[str]:
         if e[0] not in ids or e[1] not in ids:
             out.append(f"A connection points to a step that does not exist ({e[0]} → {e[1]}).")
     for n in N:
-        if n[1] == "tool":
+        if n[1] == "tool" and not platform_tool(n):
             out.append(f"{label_of(n)}: tool steps cannot run on their own; KAP runs tools inside agents. Give the tool to an agent instead.")
         if n[1] in ("agent", "aggregate"):
             merge_first = n[1] == "aggregate" and props(cfg, n[0]).get("merge") == "First successful result"

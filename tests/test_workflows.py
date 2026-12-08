@@ -38,6 +38,14 @@ PARALLEL = cfg(
     [["in", "entry", "Request", ""], ["a", "agent", "ind_agent", ""], ["b", "agent", "doc_agent", ""], ["g", "aggregate", "writer", ""], ["out", "output", "Answer", ""]],
     [["in", "a", "par", "", ""], ["in", "b", "par", "", ""], ["a", "g", "seq", "", ""], ["b", "g", "seq", "", ""], ["g", "out", "seq", "", ""]],
 )
+# data step → indicator series → writer → numeric check, with a fallback (Ask AI's data path)
+SERIES = cfg(
+    [["in", "entry", "Request", ""], ["a", "agent", "ind_agent", ""], ["s", "tool", "Indicator series", "indicator_series"], ["b", "agent", "writer", ""],
+     ["v", "review", "Numeric verifier", ""], ["fb", "fallback", "Not confirmed", ""], ["out", "output", "Answer", ""]],
+    [["in", "a", "seq", "", ""], ["a", "s", "seq", "", ""], ["s", "b", "seq", "", ""], ["b", "v", "seq", "", ""], ["v", "out", "seq", "", ""],
+     ["a", "fb", "fallback", "", ""], ["s", "fb", "fallback", "", ""], ["v", "fb", "fallback", "", ""], ["fb", "out", "seq", "", ""]],
+    np={"s": {"collection": "askai_indicators", "max": "40"}, "v": {"check": "Numbers match the source data"}, "fb": {"text": "Could not confirm."}},
+)
 
 
 @pytest.fixture
@@ -95,6 +103,7 @@ def test_graph_rules():
     assert any("tool steps cannot run" in p for p in probs) and any("ghost: no such agent" in p for p in probs)
     assert any("two conditional paths" in p for p in probs) and any("Set the condition" in p for p in probs) and any("no path from the entry" in p for p in probs)
     assert graph.problems(SEQ, AGENTS) == []
+    assert graph.problems(SERIES, AGENTS) == []  # a tool the platform runs itself is fine
 
 
 # ---------------------------------------------------------------- documents
@@ -254,38 +263,63 @@ def test_continue_without_result(env):
     assert "### doc_agent" in prompt and "ind_agent" not in prompt
 
 
-def test_validator_failure_goes_to_fallback(env):
-    env["model"].check, env["model"].reason = False, "4.71 is not in the results"
-    c = cfg(
-        [["in", "entry", "", ""], ["a", "agent", "ind_agent", ""], ["v", "review", "Numeric verifier", ""], ["fb", "fallback", "", ""], ["out", "output", "", ""]],
-        [["in", "a", "seq", "", ""], ["a", "v", "seq", "", ""], ["v", "out", "seq", "", ""], ["v", "fb", "fallback", "", ""], ["fb", "out", "seq", "", ""]],
-        np={"v": {"check": "Numbers match the source data"}},
-    )
+CHECKED = cfg(
+    [["in", "entry", "", ""], ["a", "agent", "ind_agent", ""], ["b", "agent", "writer", ""], ["v", "review", "Numeric verifier", ""], ["fb", "fallback", "", ""], ["out", "output", "", ""]],
+    [["in", "a", "seq", "", ""], ["a", "b", "seq", "", ""], ["b", "v", "seq", "", ""], ["v", "out", "seq", "", ""], ["v", "fb", "fallback", "", ""], ["fb", "out", "seq", "", ""]],
+    np={"v": {"check": "Numbers match the source data"}},
+)
+FACTS = '{"indicators": [{"name": "Inflation", "unit": "%", "values": [{"period": "2026-03-01", "value": "4.1694"}]}]}'
+
+
+def checked_run(env, c, answer):
     run = start(env, c)
     tick(env, run["id"])
-    env["kap"].finish("ind_agent", "Inflation was 4.71%.")
+    env["kap"].finish("ind_agent", FACTS)
     tick(env, run["id"])
-    r = get(env, run["id"])
+    env["kap"].finish("writer", answer)
+    tick(env, run["id"])
+    return get(env, run["id"])
+
+
+def test_validator_failure_goes_to_fallback(env):
+    # "Numbers match the source data" runs in code: 4.71 is neither in the facts nor in the question
+    r = checked_run(env, CHECKED, "Inflation was 4.71% in March 2026.")
     v = next(s for s in r["steps"] if s["node_id"] == "v")
-    assert v["status"] == "failed" and v["note"] == "Numbers match the source data: failed. 4.71 is not in the results"
+    assert v["status"] == "failed" and v["note"] == "Numbers match the source data: failed. not in the source data: 4.71"
     assert r["status"] == "succeeded" and r["fallback_used"] and r["answer"] == runner.TEMPLATE
     o = r["outcome"]
     assert o["verified"] is False and o["fallback"] is True and o["by"] == ["Fallback"] and [p["text"] for p in o["parts"]] == [runner.TEMPLATE]
     assert o["checks"] == [{"step": "v", "label": "Numeric verifier", "passed": False, "note": v["note"]}]
-    rule = env["model"].calls[0][1]["content"]
-    assert "Every number in the answer appears in" in rule and "[ind_agent] Inflation was 4.71%." in rule
+    assert env["model"].calls == []  # no model call for this check
 
-    # passing check: the answer flows through
-    env["model"].check = True
-    run = start(env, c)
-    tick(env, run["id"])
-    env["kap"].finish("ind_agent", "Inflation was 4.17%.")
-    tick(env, run["id"])
-    r = get(env, run["id"])
-    assert r["status"] == "succeeded" and r["answer"] == "Inflation was 4.17%." and st(r)["fb"] == "skipped"
+    # passing check: 4.17 is the facts' 4.1694 rounded, 2026 is in the question; the answer flows through
+    r = checked_run(env, CHECKED, "Inflation was 4.17% in March 2026.")
+    assert r["status"] == "succeeded" and r["answer"] == "Inflation was 4.17% in March 2026." and st(r)["fb"] == "skipped"
     o = r["outcome"]
-    assert o["verified"] is True and o["fallback"] is False and o["by"] == ["ind_agent"]
-    assert o["parts"] == [{"step": "v", "label": "Numeric verifier", "kind": "review", "by": ["ind_agent"], "text": "Inflation was 4.17%."}]
+    assert o["verified"] is True and o["fallback"] is False and o["by"] == ["writer"]
+    assert o["checks"][0]["note"] == "Numbers match the source data: passed. all 2 figures match the source data"
+    assert o["parts"] == [{"step": "v", "label": "Numeric verifier", "kind": "review", "by": ["writer"], "text": "Inflation was 4.17% in March 2026."}]
+
+    # the answer is not its own evidence: a writer alone cannot pass the check with figures nobody returned
+    alone = cfg(
+        [["in", "entry", "", ""], ["a", "agent", "ind_agent", ""], ["v", "review", "", ""], ["out", "output", "", ""]],
+        [["in", "a", "seq", "", ""], ["a", "v", "seq", "", ""], ["v", "out", "seq", "", ""]],
+        np={"v": {"check": "Numbers match the source data"}},
+    )
+    run = start(env, alone)
+    tick(env, run["id"])
+    env["kap"].finish("ind_agent", "Inflation was 4.71%.")
+    tick(env, run["id"])
+    assert get(env, run["id"])["status"] == "failed"
+
+
+def test_other_checks_ask_the_model(env):
+    env["model"].check, env["model"].reason = False, "the answer is in English"
+    c = {**CHECKED, "np": {"v": {"check": "Answer language matches the question"}}}
+    r = checked_run(env, c, "Inflation was 4.71% in March 2026.")
+    assert r["answer"] == runner.TEMPLATE
+    rule = env["model"].calls[0][1]["content"]
+    assert "same language as the request" in rule and "[writer] Inflation was 4.71% in March 2026." in rule
 
 
 # ---------------------------------------------------------------- application runs (e.g. Ask AI)
@@ -493,3 +527,55 @@ def test_kap_callback_wakes_the_run(env):
     assert len(pool.enqueued) == n  # the chain's own next tick is still scheduled; the wake adds none
     # the job of a finished step no longer wakes anything
     assert asyncio.run(runner.wake_for_job(pool, job["id"], "succeeded")) is None
+
+
+# ---------------------------------------------------------------- indicator series (trends without a call per period)
+GDP = "cms.fc6dccb5e10148bd6a3008dea2389ab1.a.overall"
+GDP_OBS = [{"external_id": GDP, "period_type": "year", "period_start": f"{y}-01-01", "value": v, "status": "valid", "source": "NPC"}
+           for y, v in ((2025, "736.638"), (2024, "715.866"), (2023, "696.697"), (2022, "686.131074"), (2021, "658.569862"))]
+TREND_FACTS = ('{"question": "How has Real GDP changed over the last 3 years?", "language": "en", "indicators": [{"name": "Real GDP", "unit": "QAR", '
+               '"values": [], "result": {"kind": "trend", "value": null}, "series": {"external_id": "' + GDP + '", "from": null, "to": null, "last_years": 3}}], '
+               '"not_found": null}')
+
+
+def test_indicator_series_fills_a_trend(env):
+    kap = env["kap"]
+    kap.observations[GDP] = GDP_OBS
+    run = start(env, SERIES, input="How has Real GDP changed over the last 3 years?", trigger="app")
+    tick(env, run["id"])
+    kap.finish("ind_agent", TREND_FACTS)
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    s = next(x for x in r["steps"] if x["node_id"] == "s")
+    assert s["status"] == "done" and s["note"] == "Real GDP: 3 values, 2023-01-01 to 2025-01-01 (from KAP's indicator observations)"
+    assert kap.observation_calls == [(kap.collections["askai_indicators"], GDP)]
+    prompt = kap.open_jobs("writer")[0]["user_prompt"]
+    assert "### Indicator series" in prompt and '"value": "736.638"' in prompt and '"2023-01-01"' in prompt and "686.131074" not in prompt
+    kap.finish("writer", "Real GDP rose from 696.70 QAR billion in 2023 to 736.64 QAR billion in 2025.")
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    assert r["status"] == "succeeded" and r["answer"].startswith("Real GDP rose") and r["outcome"]["verified"] is True
+
+
+def test_indicator_series_passes_other_facts_on(env):
+    kap = env["kap"]
+    run = start(env, SERIES)
+    tick(env, run["id"])
+    kap.finish("ind_agent", FACTS)
+    tick(env, run["id"])
+    s = next(x for x in get(env, run["id"])["steps"] if x["node_id"] == "s")
+    assert s["status"] == "done" and s["output"] == FACTS and s["note"].startswith("No series asked for")
+    assert kap.observation_calls == []
+
+
+def test_indicator_series_without_its_collection_takes_the_fallback(env):
+    kap = env["kap"]
+    kap.collections = {}
+    run = start(env, SERIES)
+    tick(env, run["id"])
+    kap.finish("ind_agent", TREND_FACTS)
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    s = next(x for x in r["steps"] if x["node_id"] == "s")
+    assert s["status"] == "failed" and s["note"] == "KAP has no collection named askai_indicators."
+    assert r["status"] == "succeeded" and r["answer"] == "Could not confirm." and r["fallback_used"]

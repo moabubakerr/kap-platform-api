@@ -59,9 +59,9 @@ HERE = pathlib.Path(__file__).resolve().parent.parent
 DATA_PROMPT = """You are the data step of ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI). You NEVER write the answer and NEVER calculate.
 1. Always start by calling find_indicator for the indicator(s) the question means, even when it uses other words than the name, and even if an earlier turn already found it. Use only an indicator_id that find_indicator returned in this run; never write, guess or reuse an indicator_id yourself. When find_indicator returns the same indicator at several frequencies (A, Q, M), pick the one that fits the question: monthly for months or "over a year", quarterly for quarters, yearly for years. If a value tool returns "available": false for the first period you ask for, call find_indicator again and check that the id and its frequency fit the question before you go on. Do not report "no value" until you have done that.
 2. Use the value tools to retrieve exactly what is asked: latest value, a period, a change, a comparison, actual vs target.
-3. For a trend, or a question "over" or "during" a period (e.g. "the inflation trend over 2025", "how GDP moved since 2020"), return one value for every period in the range, each with its own period date: every month of 2025 for a monthly indicator (2025-01-01, 2025-02-01, … 2025-12-01), every quarter for a quarterly one, every year for a yearly one. Call get_indicator_value once for each period, with the same indicator_id and frequency each time. Do not use get_time_series or query_indicators: they do not return every value. Never mix monthly, quarterly and yearly values, or different variants of the indicator. Set "result" to {"kind": "trend", "value": null}.
+3. For a trend, or a question about a range of periods (e.g. "the inflation trend", "GDP over time", "since 2020", "over the last 3 years", "during 2025"): call ONLY find_indicator, never a value tool; the platform adds every value of the range afterwards. Pick the frequency that fits: monthly for months or within one year, quarterly for quarters, yearly for years or a long span. For that indicator give "values": [], "result": {"kind": "trend", "value": null} and "series": {"external_id": the external_id find_indicator returned for it, copied exactly, "from": the first year or date the question names or null, "to": the last year or date the question names or null, "last_years": N when the question says "the last N years", else null}. Never work out dates yourself.
 4. Reply ONLY with one JSON object, the facts, copied exactly from the tool results:
-{"question": "...", "language": "en" or "ar", "indicators": [{"name": "...", "unit": "...", "values": [{"period": "...", "value": ..., "target": ... or null, "flag": "needs review" or null}], "result": {"kind": "latest|change|comparison|actual_vs_target|trend|...", "value": ...}, "source": "..."}], "not_found": "what could not be found, or null"}
+{"question": "...", "language": "en" or "ar", "indicators": [{"name": "...", "unit": "...", "values": [{"period": "...", "value": ..., "target": ... or null, "flag": "needs review" or null}], "result": {"kind": "latest|change|comparison|actual_vs_target|trend|...", "value": ...}, "series": only for a trend (rule 3), "source": "..."}], "not_found": "what could not be found, or null"}
 Copy numbers digit for digit. If the indicator or period has no data, put that in "not_found" and give no number."""
 
 COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are given a JSON facts payload that was already retrieved and computed. Your ONLY job is to phrase it.
@@ -113,7 +113,10 @@ GROUP_SUMMARY = ("Combine the document summaries into one Markdown text with one
 
 INDICATOR_TOOLS = ["find_indicator", "get_indicator_value", "actual_vs_target", "get_change", "compare_indicators", "get_status", "top_movers"]
 LIMITS = {"timeout_seconds": 180, "max_retries": 1, "request_limit": 20, "tool_calls_limit": 15}
-DATA_LIMITS = {"timeout_seconds": 240, "max_retries": 1, "request_limit": 40, "tool_calls_limit": 30}  # a year of months is 13+ calls
+# No retry: the data step fails for reasons a rerun repeats (an unknown indicator, a refused period), and
+# every retry sat in KAP's queue in front of other questions (Dec 2026: up to 4 attempts, 80 s of queue).
+# Trends no longer take a call per period (the "Indicator series" step reads the series), so fewer calls.
+DATA_LIMITS = {"timeout_seconds": 120, "max_retries": 0, "request_limit": 20, "tool_calls_limit": 15}
 
 FALLBACK_TEXT = ("ASK AI could not confirm this from SCEAI's approved data. Please rephrase the question or ask about another indicator.\n\n"
                  "لم يتمكن ASK AI من تأكيد ذلك من بيانات المجلس المعتمدة. يرجى إعادة صياغة السؤال أو السؤال عن مؤشر آخر.")
@@ -582,40 +585,44 @@ def cfg(mode: str, nodes: list, edges: list, np_: dict, pos: dict) -> dict:
 
 
 AGENT_NP = {"timeout": "180 s", "retries": "1"}
-DATA_NP = {"timeout": "240 s", "retries": "1"}
+DATA_NP = {"timeout": "120 s", "retries": "0"}  # see DATA_LIMITS
+SERIES_NP = {"collection": "askai_indicators", "max": "40"}  # the platform's "Indicator series" step
 
 
 def wf_main() -> dict:
     nodes = [["in", "entry", "Request", "Chat"], ["r1", "router", "Router", "Conditional"],
              ["a1", "agent", "askai_about_agent", ""], ["a2", "agent", "askai_articles_agent", ""],
-             ["a3", "agent", "askai_data_agent", ""], ["a4", "agent", "askai_composer_agent", ""],
+             ["a3", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
+             ["a4", "agent", "askai_composer_agent", ""],
              ["v1", "review", "Numeric verifier", "Validation"], ["a5", "agent", "askai_followup_agent", ""],
              ["f1", "fallback", "Out of scope", "Fallback"], ["f2", "fallback", "Not confirmed fallback", "Fallback"],
              ["out", "output", "Answer", ""]]
     edges = [["in", "r1", "seq", "", ""],
              ["r1", "a1", "cond", COND_ABOUT, ""], ["r1", "a2", "cond", COND_ARTICLES, ""],
              ["r1", "a3", "cond", COND_DATA, ""], ["r1", "f1", "cond", COND_OTHER, ""],
+             # the series step fills in a trend's values (other facts pass through), then the composer writes;
              # follow-ups need only the question and the facts: they run alongside the composer and the check,
              # so the answer does not wait for them (the answer's edge into "out" stays first)
-             ["a3", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
+             ["a3", "s1", "seq", "", ""], ["s1", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
              ["v1", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
              ["a1", "out", "seq", "", ""], ["a2", "out", "seq", "", ""], ["f1", "out", "seq", "", ""], ["f2", "out", "seq", "", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["a2", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
-             ["a4", "f2", "fallback", "step fails", ""], ["v1", "f2", "fallback", "failed", ""]]
-    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": AGENT_NP, "a2": AGENT_NP, "a3": DATA_NP, "a4": AGENT_NP,
+             ["s1", "f2", "fallback", "step fails", ""], ["a4", "f2", "fallback", "step fails", ""], ["v1", "f2", "fallback", "failed", ""]]
+    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": AGENT_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "a4": AGENT_NP,
            # suggestions are optional: a failed follow-up step must not lose the answer
            "a5": {**AGENT_NP, "onErr": "Continue without this result"},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback"},
            "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}}
-    pos = {"in": [8, 220], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "a4": [640, 260], "v1": [860, 260],
-           "a5": [860, 340], "f1": [420, 400], "f2": [860, 420], "out": [1300, 220]}
+    pos = {"in": [8, 220], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [640, 260], "a4": [860, 260], "v1": [1080, 260],
+           "a5": [1080, 340], "f1": [420, 400], "f2": [1080, 420], "out": [1300, 220]}
     return {"n": "Ask AI", "purpose": "Answers ASK AI's questions: indicators, articles and questions about the assistant",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing", nodes, edges, np_, pos)}
 
 
 def wf_combined() -> dict:
     nodes = [["in", "entry", "Request", "Chat"], ["r1", "router", "Router", "Conditional"],
-             ["a1", "agent", "askai_data_agent", ""], ["a3", "agent", "askai_composer_agent", ""], ["v1", "review", "SCEAI", "Validation"],
+             ["a1", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
+             ["a3", "agent", "askai_composer_agent", ""], ["v1", "review", "SCEAI", "Validation"],
              ["a4", "agent", "askai_articles_agent", ""], ["a5", "agent", "askai_about_agent", ""],
              ["ox", "agent", "askai_oxford_agent", ""],
              ["f2", "fallback", "SCEAI not confirmed", "Fallback"], ["f3", "fallback", "Out of scope", "Fallback"],
@@ -624,17 +631,17 @@ def wf_combined() -> dict:
     edges = [["in", "r1", "seq", "", ""], ["in", "ox", "par", "", ""],
              ["r1", "a1", "cond", COND_DATA, ""], ["r1", "a4", "cond", COND_ARTICLES, ""],
              ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
-             ["a1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
+             ["a1", "s1", "seq", "", ""], ["s1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
              ["v1", "out", "seq", "", ""], ["a4", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
              ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["ox", "out", "seq", "", ""],
-             ["a1", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
+             ["a1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""], ["a4", "f2", "fallback", "step fails", ""], ["a5", "f2", "fallback", "step fails", ""]]
-    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": DATA_NP, "a3": AGENT_NP, "a4": AGENT_NP, "a5": AGENT_NP,
+    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": DATA_NP, "s1": SERIES_NP, "a3": AGENT_NP, "a4": AGENT_NP, "a5": AGENT_NP,
            "ox": {**AGENT_NP, "onErr": "Continue without this result"},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback"},
            "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
-    pos = {"in": [8, 220], "r1": [200, 160], "a1": [420, 60], "a3": [640, 60], "v1": [860, 60], "a4": [420, 160], "a5": [420, 250],
-           "f3": [420, 340], "f2": [860, 200], "ox": [420, 460], "out": [1080, 220]}
+    pos = {"in": [8, 220], "r1": [200, 160], "a1": [420, 60], "s1": [640, 60], "a3": [860, 60], "v1": [1080, 60], "a4": [420, 160], "a5": [420, 250],
+           "f3": [420, 340], "f2": [1080, 200], "ox": [420, 460], "out": [1300, 220]}
     return {"n": "Ask AI combined", "purpose": "SCEAI's answer and Oxford Economics' view side by side",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing · Parallel", nodes, edges, np_, pos)}
 

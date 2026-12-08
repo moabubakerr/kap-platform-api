@@ -135,6 +135,15 @@ class KapClient:
         if r.status_code >= 400 and r.status_code != 409:
             raise KapError(r.status_code, _body(r))
 
+    async def collection_id(self, tenant_id: str, name: str) -> str | None:
+        """The id of the collection with exactly this name, or None."""
+        page = await self.request(tenant_id, "GET", "/api/collections", params={"name__contains": name, "limit": 50})
+        return next((str(c["id"]) for c in (page or {}).get("items", []) if c.get("name") == name), None)
+
+    async def indicator_observations(self, tenant_id: str, collection_id: str, external_id: str, max_items: int = 2000) -> list[dict[str, Any]]:
+        """Every stored observation of one indicator series (KAP's own values, no model involved)."""
+        return [o async for o in self.paginate(tenant_id, f"/api/collections/{collection_id}/indicator-observations", {"external_id": external_id}, max_items=max_items)]
+
     async def submit_agent_job(self, tenant_id: str, agent_id: str, *, user_prompt: str | None = None, payload: dict[str, Any] | None = None, callback_url: str | None = None, callback_headers: dict[str, str] | None = None) -> dict[str, Any]:
         body: dict[str, Any] = {}
         if user_prompt is not None:

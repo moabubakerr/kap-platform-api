@@ -5,7 +5,8 @@
                      1. follow the KAP jobs of running agent steps (retries, step time-outs)
                      2. human steps past their time limit
                      3. start every step that became ready; platform steps (router,
-                        validator, fallback, output) finish at once, agent steps
+                        validator, fallback, output, platform tools such as the
+                        indicator series) finish at once, agent steps
                         submit a KAP job (with our callback, so it is traced)
                      4. decide whether the run finished
 
@@ -14,12 +15,14 @@ Step settings from the designer that are honoured:
   aggregator          merge (Merge all results → the aggregator agent combines | First successful result), wait
   router              by (Rule-based conditions → words of the conditions | an agent's name → the model decides), def
   validator           check, onFail (Use the fallback | Stop and return an explanation)
+  tool (indicator_series)  collection (KAP collection name, default askai_indicators), max (newest values kept)
   human review        tl, late (Reject the result | Escalate… → keeps waiting; escalation is not available)
   fallback            action (Return a template answer | Hand over to a human reviewer | Stop …), text
   workflow            limits.dur (automatic steps only), limits.steps (KAP jobs), onErr
 """
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -31,7 +34,7 @@ from ..evals.judge import Judge
 from ..evals.runner import callback, evidence_of
 from ..evals.score import answer_text
 from ..kap.client import KapClient, KapError
-from . import decide, graph
+from . import decide, graph, series
 from .graph import Step
 from .store import ACTIVE, WfStore
 
@@ -228,12 +231,14 @@ class Tick:
         await self.set_step(nid, status="running", job_id=job["id"], input=prompt, attempts=self.steps[nid].attempts + 1, started_at=_now(), seq=seq, note=note)
         await self.st.mirror_job(self.tid, {"id": agent_id, "name": name}, job)
 
-    async def evidence(self) -> str:
-        """Results of the finished agent steps, and what their tools returned (from the traces)."""
+    async def evidence(self, without: set[str] | frozenset[str] = frozenset()) -> str:
+        """Results of the finished agent and tool steps, and what the agents' tools returned (from the
+        traces). `without`: steps whose own text is the answer being checked — their tool results still count."""
         parts = []
         for s in self.steps.values():
-            if s.kind in ("agent", "aggregate") and s.status == "done" and s.output:
-                parts.append(f"[{s.label}] {s.output}")
+            if s.kind in ("agent", "aggregate", "tool") and s.status == "done" and s.output:
+                if s.node_id not in without:
+                    parts.append(f"[{s.label}] {s.output}")
                 if s.job_id:
                     try:
                         ev = evidence_of(await self.st.trace(s.job_id))
@@ -281,6 +286,8 @@ class Tick:
             await self.validate(nid, request, ins)
         elif kind == "fallback":
             await self.fallback(nid, request, ins)
+        elif kind == "tool" and graph.platform_tool(n) == "indicator_series":
+            await self.series_step(nid, ins)
         elif kind == "tool":
             await self.fail_step(nid, "Tool steps cannot run on their own; KAP runs tools inside agents.", "Stop the workflow")
         else:
@@ -315,7 +322,10 @@ class Tick:
             await self.fail_step(nid, "Nothing to check: the earlier steps produced no answer.", policy)
             return
         try:
-            ok, why = await decide.check_answer(await self.model(), check, request, answer, await self.evidence())
+            if check == decide.NUMBERS_CHECK:  # in code: exact, and no model call
+                ok, why = decide.check_numbers(answer, request, await self.evidence(without={src for src, _, _ in ins}))
+            else:
+                ok, why = await decide.check_answer(await self.model(), check, request, answer, await self.evidence())
         except Exception as exc:
             await self.fail_step(nid, f"The check could not run: {exc}", policy)
             return
@@ -323,6 +333,32 @@ class Tick:
             await self.finish_step(nid, answer, f"{check}: passed. {why}".strip())
         else:
             await self.fail_step(nid, f"{check}: failed. {why}".strip(), policy)
+
+    async def series_step(self, nid: str, ins: list[tuple[str, str, str]]) -> None:
+        """Indicator series: fill in every value of the series the data step's facts ask for, read from
+        KAP's observations in one call each. Facts that ask for none are passed on unchanged."""
+        text = graph.combine(ins, self.entry_id)
+        if not text:
+            await self.fail_step(nid, "Nothing to work on: the earlier steps produced no facts.")
+            return
+        facts = series.parse_facts(text)
+        wanted = series.requests(facts)
+        if facts is None or not wanted:
+            await self.finish_step(nid, text, "No series asked for; the facts are passed on unchanged.")
+            return
+        p = self.p(nid)
+        name = p.get("collection") or "askai_indicators"
+        try:
+            cid = await self.kap.collection_id(self.tid, name)
+            if cid is None:
+                await self.fail_step(nid, f"KAP has no collection named {name}.")
+                return
+            fetched = {ext: await self.kap.indicator_observations(self.tid, cid, ext) for ext in wanted}
+        except KapError as exc:
+            await self.fail_step(nid, f"KAP did not return the series: {exc}")
+            return
+        out, note = series.fill(facts, fetched, graph.int_or(p.get("max"), series.MAX_POINTS))
+        await self.finish_step(nid, json.dumps(out, ensure_ascii=False), note)
 
     async def fallback(self, nid: str, request: str, ins: list[tuple[str, str, str]]) -> None:
         p = self.p(nid)
