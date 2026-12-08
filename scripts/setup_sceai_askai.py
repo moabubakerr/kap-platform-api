@@ -24,6 +24,11 @@ Run it on the VM (needs only python3):
     cd ~/platform-api && git pull
     python3 scripts/setup_sceai_askai.py --dry-run     # only reads, says what it would do
     python3 scripts/setup_sceai_askai.py               # does it
+    tail -f ~/setup_sceai_askai.log                    # the background part
+
+Everything up to the workflows runs at once; waiting for ingestion, the test run
+and the evaluation continue in the background (--foreground keeps them here;
+--finish runs only that part, e.g. again later).
 
 Defaults: platform-api at http://127.0.0.1:8180, API key and S3 keys from ./.env
 (PLATFORM_API_KEYS, PLATFORM_S3_ACCESS_KEY, PLATFORM_S3_SECRET_KEY), tenant SCEAI.
@@ -35,7 +40,9 @@ import argparse
 import csv
 import datetime as dt
 import json
+import os
 import pathlib
+import subprocess
 import sys
 import time
 import urllib.error
@@ -369,13 +376,15 @@ def file_states(api: Api, cid: str) -> dict[str, int]:
     return counts
 
 
-def ingest(api: Api, pipes: dict[str, dict], colls: dict[str, dict], wait_min: float) -> bool:
+PLAN = (("askai_indicators", "askai_ind_pipe", 3), ("askai_articles", "askai_art_pipe", 67))
+
+
+def start_ingest(api: Api, pipes: dict[str, dict], colls: dict[str, dict]) -> None:
     step("5. Ingestion runs (S3 files → collections)")
-    plan = (("askai_indicators", "askai_ind_pipe", 3), ("askai_articles", "askai_art_pipe", 67))
     if api.dry:
-        print("      [dry run] would start a run per collection and wait for the files")
-        return False
-    for cname, pname, _ in plan:
+        print("      [dry run] would start a run per collection (unless one is in progress)")
+        return
+    for cname, pname, _ in PLAN:
         c, p = colls.get(cname) or {}, pipes.get(pname) or {}
         if not (c.get("id") and p.get("id")):
             fail(f"{cname}: collection or pipeline missing")
@@ -390,11 +399,15 @@ def ingest(api: Api, pipes: dict[str, dict], colls: dict[str, dict], wait_min: f
                 ok(f"{cname}: run {str(r.get('id', ''))[:8]} started")
         except ApiError as e:
             warn(f"{cname}: could not start a run ({e}); the data source's sync (every minute) picks the files up anyway")
+
+
+def wait_ingest(api: Api, colls: dict[str, dict], wait_min: float) -> bool:
+    step("Waiting for ingestion")
     deadline = time.time() + wait_min * 60
-    print(f"   waiting up to {wait_min:.0f} min for the files (articles are summarised one by one, which takes a while)…")
+    print(f"   up to {wait_min:.0f} min (articles are summarised one by one, which takes a while)…")
     while True:
         done_all, line = True, []
-        for cname, _, expect in plan:
+        for cname, _, expect in PLAN:
             cid = (colls.get(cname) or {}).get("id")
             if not cid:
                 continue
@@ -410,7 +423,7 @@ def ingest(api: Api, pipes: dict[str, dict], colls: dict[str, dict], wait_min: f
             ok("ingestion finished")
             return True
         if time.time() > deadline:
-            warn("still processing: run the script again later (it skips what exists) to continue with evaluation")
+            warn("still processing: run the script again later with --finish to test and evaluate")
             return False
         time.sleep(30)
 
@@ -683,6 +696,28 @@ def evaluate(api: Api, versions: dict[str, str], wait_min: float, gate: float) -
 
 
 # ------------------------------------------------------------------ main
+def finish(api: Api, a: argparse.Namespace) -> None:
+    """The long part: wait until the files are processed, then a test run and the evaluation."""
+    print(f"\n{dt.datetime.now():%Y-%m-%d %H:%M:%S} · Ask AI setup, background part · tenant {a.tenant}")
+    colls = by_name(api.kap_all("collections"))
+    versions = {}
+    for wf in ("askai_workflow", "askai_combined", "askai_oxford"):
+        try:
+            vers = (api.plat("GET", f"workflows/{wf}").get("doc") or {}).get("vers") or []
+            pub = next((v for v in vers if v.get("st") == "Published"), vers[0] if vers else None)
+            if pub:
+                versions[wf] = pub.get("v")
+        except ApiError:
+            pass
+    if not wait_ingest(api, colls, a.ingest_wait):
+        return
+    if "askai_workflow" in versions:
+        smoke_test(api)
+    if not a.skip_eval:
+        evaluate(api, versions, a.eval_wait, a.gate)
+    print(f"\n{dt.datetime.now():%Y-%m-%d %H:%M:%S} · done")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Set up Ask AI in the SCEAI tenant (S3 → pipelines → collections → agents → workflows → evaluation).")
     ap.add_argument("--url", default="http://127.0.0.1:8180", help="platform-api base URL")
@@ -698,10 +733,13 @@ def main() -> int:
     ap.add_argument("--gate", type=float, default=0.8, help="pass rate reported as the publish gate (default 0.8)")
     ap.add_argument("--skip-eval", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="only read; print what would be created")
+    ap.add_argument("--foreground", action="store_true", help="wait for ingestion, test and evaluate here instead of in the background")
+    ap.add_argument("--finish", action="store_true", help="only wait for ingestion, then test and evaluate (what the background part runs)")
+    ap.add_argument("--log", default=str(pathlib.Path.home() / "setup_sceai_askai.log"), help="log of the background part")
     a = ap.parse_args()
 
     env = read_env(pathlib.Path(a.env).expanduser())
-    key = a.key
+    key = a.key or os.environ.get("SETUP_PLATFORM_KEY")
     if not key:
         try:
             keys = json.loads(env.get("PLATFORM_API_KEYS", "[]"))
@@ -723,23 +761,34 @@ def main() -> int:
         print(f"platform-api refused the tenant: {e}\n(Is the tenant in config/tenants.yaml, and is the key right?)")
         return 2
 
+    if a.finish:
+        finish(api, a)
+        return 0
+
     if not check_models(api):
         print("\nStopped: add the missing model providers first.")
         return 1
     ensure_connectors(api, endpoint, ak, sk)
     pipes = ensure_pipelines(api)
     colls = ensure_collections(api)
-    ingested = ingest(api, pipes, colls, a.ingest_wait)
-    agents_ok = ensure_agents(api)
+    start_ingest(api, pipes, colls)
+    ensure_agents(api)
     versions = ensure_workflows(api, publish=not a.draft)
-    if not a.dry_run and agents_ok and "askai_workflow" in versions:
-        smoke_test(api)
-    if a.skip_eval:
-        pass
-    elif not ingested and not a.dry_run:
-        warn("evaluation skipped: the data is not fully ingested yet. Run the script again when it is.")
+    if a.dry_run:
+        if not a.skip_eval:
+            evaluate(api, versions, 0, a.gate)
+    elif a.foreground:
+        finish(api, a)
     else:
-        evaluate(api, versions, a.eval_wait, a.gate)
+        # waiting for ingestion takes long: the rest (wait, test run, evaluation) goes on in the background
+        args = [sys.executable, str(pathlib.Path(__file__).resolve()), "--finish", "--url", a.url, "--env", a.env, "--tenant", a.tenant,
+                "--ingest-wait", str(a.ingest_wait), "--eval-wait", str(a.eval_wait), "--gate", str(a.gate)] + (["--skip-eval"] if a.skip_eval else [])
+        log = open(pathlib.Path(a.log).expanduser(), "a", encoding="utf-8")
+        p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+                             env={**os.environ, "SETUP_PLATFORM_KEY": key, "PYTHONUNBUFFERED": "1"})  # the key stays out of the process list
+        step("Background")
+        ok(f"waiting for ingestion, then a test run and the evaluation, in the background (pid {p.pid})")
+        print(f"   follow it:  tail -f {a.log}")
 
     print(f"""
 == Next: point Ask AI at this tenant
