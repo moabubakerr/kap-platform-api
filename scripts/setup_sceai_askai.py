@@ -568,7 +568,28 @@ def ensure_agents(api: Api) -> bool:
             good = False
             continue
         save_prompt_version(api, spec["name"], spec["system_prompt"])
+    set_priorities(api)
     return good
+
+
+# KAP's agent task_priority (0-3, default 1): SCEAI runs one agent job at a time, so when jobs wait, the one
+# a user's answer needs first should start first. It cannot interrupt a running job (8 Dec 2026: a data job
+# waited 27 s behind a 34 s Oxford job); only a higher max_in_flight_tasks (KAP superuser) fixes that.
+PRIORITIES = {"askai_data_agent": 2, "askai_articles_agent": 2}
+
+
+def set_priorities(api: Api) -> None:
+    """A separate PATCH per agent, so a KAP that refuses the field (or the tenant's priority ceiling) only warns."""
+    have = by_name(api.kap_all("agents"))
+    for name, prio in PRIORITIES.items():
+        cur = have.get(name)
+        if not cur or cur.get("task_priority") == prio:
+            continue
+        try:
+            api.kap("PATCH", f"agents/{cur['id']}", {"task_priority": prio})
+            ok(f"{name}: task priority {prio} (starts before Oxford when both wait in KAP's queue)")
+        except ApiError as e:
+            warn(f"{name}: task priority not set ({e}); KAP keeps the default")
 
 
 def save_prompt_version(api: Api, agent: str, text: str) -> None:
