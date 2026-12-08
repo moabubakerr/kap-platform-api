@@ -180,8 +180,11 @@ def test_busy_kap_timeout_and_cancel(env):
     assert c.delete(f"{BASE}/eval-runs/{run['id']}", headers=AUTH).status_code == 409
     assert c.delete(f"{BASE}/eval-sets/{s['id']}", headers=AUTH).status_code == 409
 
+    open_jobs = [j["id"] for j in kap.jobs.values() if j["status"] == "waiting"]
+    assert open_jobs
     res = c.post(f"{BASE}/eval-runs/{run['id']}/cancel", headers=AUTH).json()
     assert res["status"] == "cancelled" and {x["status"] for x in res["results"]} == {"error"} and res["summary"]["errors"] == 3
+    assert all(kap.jobs[j]["status"] == "cancelled" for j in open_jobs)  # no questions left in KAP's queue
     assert tick(env, run["id"]) == {"skipped": "run is not active"}
 
 

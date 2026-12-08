@@ -129,6 +129,12 @@ class KapClient:
     async def get_agent_job(self, tenant_id: str, agent_id: str, job_id: str) -> dict[str, Any]:
         return await self.request(tenant_id, "GET", f"/api/agents/{agent_id}/jobs/{job_id}")
 
+    async def cancel_agent_job(self, tenant_id: str, agent_id: str, job_id: str) -> None:
+        """Ask KAP to stop a job (202; a finished job answers 409, which is fine: nothing to stop)."""
+        r = await self.request_raw(tenant_id, "POST", f"/api/agents/{agent_id}/jobs/{job_id}/cancel")
+        if r.status_code >= 400 and r.status_code != 409:
+            raise KapError(r.status_code, _body(r))
+
     async def submit_agent_job(self, tenant_id: str, agent_id: str, *, user_prompt: str | None = None, payload: dict[str, Any] | None = None, callback_url: str | None = None, callback_headers: dict[str, str] | None = None) -> dict[str, Any]:
         body: dict[str, Any] = {}
         if user_prompt is not None:

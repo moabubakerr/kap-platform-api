@@ -214,6 +214,10 @@ class FakeAgentKap:
     async def get_agent_job(self, tenant_id, agent_id, job_id):
         return copy.deepcopy(self.jobs[job_id])
 
+    async def cancel_agent_job(self, tenant_id, agent_id, job_id):
+        if self.jobs[job_id]["status"] in ("waiting", "running"):
+            self.jobs[job_id].update(status="cancelled", finished_at=now().isoformat())
+
     def finish(self, prompt: str, result: str | None, status: str = "succeeded", error: str | None = None):
         job = next(j for j in self.jobs.values() if j["user_prompt"] == prompt)
         t = now()

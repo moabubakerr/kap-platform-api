@@ -375,16 +375,19 @@ def test_human_review(env):
 def test_duration_limit_and_cancel(env):
     run = start(env, {**SEQ, "limits": {"dur": "30 s", "steps": "12"}})
     tick(env, run["id"])
+    first = env["kap"].open_jobs()[0]["id"]
     env["db"]["runs"][run["id"]]["started_at"] -= timedelta(seconds=31)
     tick(env, run["id"])
     r = get(env, run["id"])
     assert r["status"] == "failed" and r["error"] == "The workflow ran longer than its time limit (30 s)."
-    assert st(r)["a"] == "skipped"
+    assert st(r)["a"] == "skipped" and env["kap"].jobs[first]["status"] == "cancelled"
 
     run = start(env, SEQ)
     tick(env, run["id"])
+    job = env["kap"].open_jobs()[0]["id"]
     r = env["c"].post(f"{BASE}/workflow-runs/{run['id']}/cancel", headers=AUTH).json()
     assert r["status"] == "cancelled" and st(r)["a"] == "skipped"
+    assert env["kap"].jobs[job]["status"] == "cancelled"  # its KAP job is stopped too, not left in KAP's queue
     assert tick(env, run["id"]) == {"skipped": "run is not active"}
 
 

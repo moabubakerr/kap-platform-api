@@ -207,14 +207,9 @@ def register(app: FastAPI, settings: Settings, require_key: Callable, err: Calla
         return out
 
     @router.post("/workflow-runs/{run_id}/cancel")
-    async def cancel_run(run_id: str, tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
+    async def cancel_run(run_id: str, request: Request, tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
         r = await get_run(st, tid, run_id)
-        if r["status"] in ACTIVE:
-            steps = await st.steps(run_id)
-            for s in steps.values():
-                if s.status in ("pending", "running", "waiting"):
-                    await st.update_step(run_id, s.node_id, {"status": "skipped", "note": "Cancelled"})
-            await st.update_run(run_id, {"status": "cancelled", "error": "Cancelled", "finished_at": datetime.now(timezone.utc)})
+        await runner.cancel_run(st, request.app.state.kap, r)  # its KAP jobs too
         return run_out(await get_run(st, tid, run_id), await st.steps(run_id))
 
     @router.post("/workflow-runs/{run_id}/steps/{node_id}/review")

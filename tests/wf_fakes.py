@@ -133,6 +133,10 @@ class FakeWfKap:
     async def get_agent_job(self, tenant_id, agent_id, job_id):
         return copy.deepcopy(self.jobs[job_id])
 
+    async def cancel_agent_job(self, tenant_id, agent_id, job_id):
+        if self.jobs[job_id]["status"] in ("waiting", "running"):
+            self.jobs[job_id].update(status="cancelled", finished_at=now().isoformat())
+
     def open_jobs(self, agent: str | None = None):
         return [self.jobs[j] for j in self.order if self.jobs[j]["status"] == "waiting" and (agent is None or self.jobs[j]["agent"] == agent)]
 

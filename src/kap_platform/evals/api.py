@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -25,6 +26,8 @@ from ..kap.client import KapClient, KapError
 from ..workflows import runner as wf_runner
 from . import runner, score, start
 from .store import ACTIVE, Conflict, InUse
+
+log = logging.getLogger(__name__)
 
 NAME = r"^\S(.{0,98}\S)?$"
 MAX_CASES = 500
@@ -177,6 +180,24 @@ def register(app: FastAPI, settings: Settings, require_key: Callable, err: Calla
 
     def store(request: Request) -> Any:
         return runner.SERVICES.store(request.app.state.pool)
+
+    async def stop_open_questions(request: Request, run: dict[str, Any], results: list[dict[str, Any]]) -> None:
+        """Questions still being answered: stop their workflow runs, or their KAP jobs (agent targets),
+        so a cancelled evaluation leaves nothing in KAP's queue."""
+        kap = request.app.state.kap
+        wst = runner.SERVICES.wf_store(request.app.state.pool)
+        for x in results:
+            if x["status"] in ("scored", "error"):
+                continue
+            try:
+                if x.get("wf_run_id"):
+                    wr = await wst.get_run(run["tenant_id"], x["wf_run_id"])
+                    if wr:
+                        await wf_runner.cancel_run(wst, kap, wr, "The evaluation was cancelled")
+                elif x.get("job_id") and run.get("agent_id"):
+                    await kap.cancel_agent_job(run["tenant_id"], run["agent_id"], x["job_id"])
+            except Exception as exc:  # best effort: the evaluation is cancelled either way
+                log.warning("could not stop question %s of evaluation %s: %s", x.get("id"), run["id"], exc)
 
     def check_id(value: str | None, what: str) -> None:
         if value is None:
@@ -366,10 +387,11 @@ def register(app: FastAPI, settings: Settings, require_key: Callable, err: Calla
         return run_out(r, await st.results(run_id))
 
     @router.post("/eval-runs/{run_id}/cancel")
-    async def cancel_run(run_id: str, tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
+    async def cancel_run(run_id: str, request: Request, tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
         r = await get_run(st, tid, run_id)
         if r["status"] in ACTIVE:
             now = datetime.now(timezone.utc)
+            await stop_open_questions(request, r, await st.results(run_id))
             for x in await st.results(run_id):
                 if x["status"] not in ("scored", "error"):
                     await st.update_result(x["id"], {"status": "error", "passed": False, "error": "The run was cancelled.", "reason": "Cancelled", "scored_at": now})

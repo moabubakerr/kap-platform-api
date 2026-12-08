@@ -138,6 +138,10 @@ async def _follow(st: Any, kap: KapClient, settings: Settings, run: Mapping[str,
     if r.get("job_status") != status:
         await st.update_result(r["id"], {"job_status": status})
     if r.get("submitted_at") and _now() - _ts(r["submitted_at"]) > timedelta(seconds=settings.eval_job_wait_s):
+        try:  # given up: take it out of KAP's queue so it doesn't delay other questions
+            await kap.cancel_agent_job(run["tenant_id"], run["agent_id"], r["job_id"])
+        except KapError as exc:
+            log.warning("could not cancel KAP job %s: %s", r["job_id"], exc)
         await st.update_result(r["id"], {
             "status": "error", "job_status": status, "passed": False, "scored_at": _now(),
             "error": f"The KAP job was still {status} after {settings.eval_job_wait_s // 60} minutes.",
@@ -145,7 +149,7 @@ async def _follow(st: Any, kap: KapClient, settings: Settings, run: Mapping[str,
         })
 
 
-async def _follow_wf(st: Any, pool: Any, settings: Settings, run: Mapping[str, Any], r: dict[str, Any]) -> None:
+async def _follow_wf(st: Any, pool: Any, settings: Settings, run: Mapping[str, Any], r: dict[str, Any], kap: Any = None) -> None:
     """A question sent to a workflow: read its workflow run; store the answer once it is finished."""
     wr = await SERVICES.wf_store(pool).get_run(run["tenant_id"], r["wf_run_id"])
     if wr is None:
@@ -162,6 +166,12 @@ async def _follow_wf(st: Any, pool: Any, settings: Settings, run: Mapping[str, A
         await st.update_result(r["id"], {"job_status": status})
     if r.get("submitted_at") and _now() - _ts(r["submitted_at"]) > timedelta(seconds=settings.eval_job_wait_s):
         why = "waits for a person (human review)" if status == "waiting" else f"was still {status}"
+        if kap is not None:  # given up: stop the run and its KAP jobs
+            from ..workflows import runner as wf_runner
+            try:
+                await wf_runner.cancel_run(SERVICES.wf_store(pool), kap, wr, "The evaluation stopped waiting for it")
+            except Exception as exc:  # best effort
+                log.warning("could not cancel workflow run %s: %s", r["wf_run_id"], exc)
         await st.update_result(r["id"], {
             "status": "error", "job_status": status, "passed": False, "scored_at": _now(),
             "error": f"The workflow run {why} after {settings.eval_job_wait_s // 60} minutes.", "reason": "Timed out waiting for the workflow.",
@@ -284,7 +294,7 @@ async def tick(pool: Any, kap: KapClient, settings: Settings, run_id: str) -> di
     for r in results:
         if r["status"] == "submitted":
             if is_wf:
-                await _follow_wf(st, pool, settings, run, r)
+                await _follow_wf(st, pool, settings, run, r, kap)
             else:
                 await _follow(st, kap, settings, run, r, agent)
 

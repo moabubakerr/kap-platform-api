@@ -66,6 +66,29 @@ def _ts(v: Any) -> datetime | None:
     return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
 
 
+async def cancel_run(st: Any, kap: Any, run: Mapping[str, Any], why: str = "Cancelled") -> int:
+    """Stop a run: its open steps are skipped, the run is cancelled, and the KAP jobs of its running
+    agent steps are cancelled too (otherwise they stay in KAP's queue and delay everyone's questions).
+    Returns how many KAP jobs were asked to stop. A KAP refusal is logged, never raised."""
+    if run["status"] not in ACTIVE:
+        return 0
+    names = {n[0]: n[2] for n in graph.nodes_of(run.get("cfg") or {})}
+    stopped = 0
+    for s in (await st.steps(run["id"])).values():
+        if s.status not in ("pending", "running", "waiting"):
+            continue
+        agent_id = (run.get("agents") or {}).get(names.get(s.node_id) or s.label)
+        if s.status == "running" and s.job_id and agent_id:
+            try:
+                await kap.cancel_agent_job(run["tenant_id"], agent_id, s.job_id)
+                stopped += 1
+            except (KapError, KeyError) as exc:
+                log.warning("could not cancel KAP job %s of run %s: %s", s.job_id, run["id"], exc)
+        await st.update_step(run["id"], s.node_id, {"status": "skipped", "note": why})
+    await st.update_run(run["id"], {"status": "cancelled", "error": why, "finished_at": _now()})
+    return stopped
+
+
 async def enqueue_tick(pool: Any, run: Mapping[str, Any], key: str, delay_s: float = 0) -> None:
     await queue.enqueue(
         pool, "wf_tick", {"run_id": run["id"]}, tenant_id=run["tenant_id"],
@@ -378,6 +401,12 @@ class Tick:
             if s.status == "pending":
                 await self.set_step(nid, status="skipped")
             elif s.status in ("running", "waiting"):
+                agent_id = self.run["agents"].get(self.nodes[nid][2]) if nid in self.nodes else None
+                if s.status == "running" and s.job_id and agent_id:  # don't leave it in KAP's queue
+                    try:
+                        await self.kap.cancel_agent_job(self.tid, agent_id, s.job_id)
+                    except (KapError, KeyError) as exc:
+                        log.warning("could not cancel KAP job %s of run %s: %s", s.job_id, self.run["id"], exc)
                 await self.set_step(nid, status="skipped", note=f"{s.note} · stopped: the workflow ended" if s.note else "Stopped: the workflow ended")
         self.run_fields.update(status=status, answer=answer, error=error, finished_at=_now())
         await self.st.update_run(self.run["id"], {**self.run_fields, "polls": int(self.run.get("polls") or 0) + 1})
