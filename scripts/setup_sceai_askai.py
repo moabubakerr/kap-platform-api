@@ -591,6 +591,10 @@ def cfg(mode: str, nodes: list, edges: list, np_: dict, pos: dict) -> dict:
 AGENT_NP = {"timeout": "180 s", "retries": "1"}
 DATA_NP = {"timeout": "120 s", "retries": "0"}  # see DATA_LIMITS
 SERIES_NP = {"collection": "askai_indicators", "max": "40"}  # the platform's "Indicator series" step
+# agents without tools (composer, follow-ups, about) answer on the platform: one model call with their saved
+# prompt, no KAP job. SCEAI runs one KAP agent job at a time, so each of them used to wait behind the data
+# and Oxford agents (Dec 2026: composer 4-15 s in the queue for a 1-3 s answer).
+PLATFORM_NP = {**AGENT_NP, "run": "platform"}
 
 
 def wf_main() -> dict:
@@ -612,9 +616,9 @@ def wf_main() -> dict:
              ["a1", "out", "seq", "", ""], ["a2", "out", "seq", "", ""], ["f1", "out", "seq", "", ""], ["f2", "out", "seq", "", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["a2", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
              ["s1", "f2", "fallback", "step fails", ""], ["a4", "f2", "fallback", "step fails", ""], ["v1", "f2", "fallback", "failed", ""]]
-    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": AGENT_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "a4": AGENT_NP,
+    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "a4": PLATFORM_NP,
            # suggestions are optional: a failed follow-up step must not lose the answer
-           "a5": {**AGENT_NP, "onErr": "Continue without this result"},
+           "a5": {**PLATFORM_NP, "onErr": "Continue without this result"},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback"},
            "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}}
     pos = {"in": [8, 220], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [640, 260], "a4": [860, 260], "v1": [1080, 260],
@@ -640,7 +644,7 @@ def wf_combined() -> dict:
              ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["ox", "out", "seq", "", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""], ["a4", "f2", "fallback", "step fails", ""], ["a5", "f2", "fallback", "step fails", ""]]
-    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": DATA_NP, "s1": SERIES_NP, "a3": AGENT_NP, "a4": AGENT_NP, "a5": AGENT_NP,
+    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": DATA_NP, "s1": SERIES_NP, "a3": PLATFORM_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
            "ox": {**AGENT_NP, "onErr": "Continue without this result"},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback"},
            "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}

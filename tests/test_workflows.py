@@ -610,3 +610,53 @@ def test_step_time_limit_cancels_the_kap_job(env):
     db["steps"][run["id"]]["a"].started_at = runner._now() - timedelta(seconds=31)
     tick(env, run["id"])
     assert kap.jobs[open_[0]["id"]]["status"] == "cancelled" and get(env, run["id"])["status"] == "failed"
+
+
+# ---------------------------------------------------------------- agent steps run on the platform (no KAP job)
+DIRECT = cfg(
+    [["in", "entry", "", ""], ["a", "agent", "ind_agent", ""], ["b", "agent", "writer", ""], ["c", "agent", "doc_agent", ""], ["out", "output", "", ""]],
+    [["in", "a", "seq", "", ""], ["a", "b", "seq", "", ""], ["a", "c", "par", "", ""], ["b", "out", "seq", "", ""], ["c", "out", "seq", "", ""]],
+    np={"b": {"run": "platform"}, "c": {"run": "platform", "onErr": "Continue without this result"}},
+)
+
+
+def test_agent_steps_run_on_the_platform(env):
+    kap, db, model = env["kap"], env["db"], env["model"]
+    db["prompts"] = {"writer": ["old prompt", "You write the answer."], "doc_agent": ["You suggest follow-ups."]}
+    run = start(env, DIRECT)
+    tick(env, run["id"])
+    kap.finish("ind_agent", "Inflation was 4.17% in March 2026.")
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    assert r["status"] == "succeeded" and st(r) == {"in": "done", "a": "done", "b": "done", "c": "done", "out": "done"}
+    assert kap.open_jobs() == [] and len(kap.jobs) == 1 and r["agent_jobs"] == 1  # only the data step went to KAP
+    b = next(s for s in r["steps"] if s["node_id"] == "b")
+    assert b["note"] == "Answered on the platform with prompt v2 (no KAP job)" and b["output"] == "Written by the model." and b["job_id"] is None
+    systems = sorted(c[0]["content"] for c in model.calls)
+    assert systems == ["You suggest follow-ups.", "You write the answer."]  # both in the same tick, each with its newest prompt
+    assert all("Inflation was 4.17%" in c[1]["content"] for c in model.calls)
+
+
+def test_platform_step_without_a_prompt_or_with_a_failing_model(env):
+    kap, db, model = env["kap"], env["db"], env["model"]
+    db["prompts"] = {"doc_agent": ["You suggest follow-ups."]}  # none for writer
+    run = start(env, DIRECT)
+    tick(env, run["id"])
+    kap.finish("ind_agent", "Inflation was 4.17%.")
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    b = next(s for s in r["steps"] if s["node_id"] == "b")
+    assert r["status"] == "failed" and "writer has no saved prompt" in b["note"]
+
+    db["prompts"]["writer"] = ["You write the answer."]
+    model.agent_reply = RuntimeError("model server answered 503")
+    run = start(env, DIRECT)
+    tick(env, run["id"])
+    kap.finish("ind_agent", "Inflation was 4.17%.")
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    b = next(s for s in r["steps"] if s["node_id"] == "b")
+    c = next(s for s in r["steps"] if s["node_id"] == "c")
+    assert b["status"] == "failed" and b["note"] == "No answer: the model server failed: model server answered 503."
+    assert c["status"] == "done" and c["note"].startswith("Failed; continued without this result")
+    assert len([x for x in model.calls if x[0]["content"] == "You write the answer."]) == 2  # one retry (the default)

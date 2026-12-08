@@ -149,3 +149,16 @@ def test_test_sets_parse(file):
     assert cases and all(c["question"] for c in cases)
     assert all(isinstance(c["must_include"], list) for c in cases)
     assert any(len(c["must_include"]) > 1 for c in cases)  # ";" splits terms
+
+
+def test_only_agents_without_tools_run_on_the_platform():
+    class FakeApi:
+        def kap_all(self, path):
+            return [{"name": "sceai_indicators_oxford", "allowed_tools": ["oxford_economic_data"]}]
+
+    specs = {s["name"]: s for s in setup.agent_specs(FakeApi())}
+    for build in (setup.wf_main, setup.wf_combined):
+        cfg = build()["cfg"]
+        direct = {n[2] for n in cfg["nodes"] if n[1] == "agent" and cfg["np"].get(n[0], {}).get("run") == "platform"}
+        assert direct == ({"askai_composer_agent", "askai_followup_agent", "askai_about_agent"} if build is setup.wf_main else {"askai_composer_agent", "askai_about_agent"})
+        assert all(not specs[a]["allowed_tools"] and not specs[a]["collections"] for a in direct)

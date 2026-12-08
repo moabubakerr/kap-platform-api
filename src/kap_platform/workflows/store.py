@@ -164,6 +164,12 @@ class WfStore:
         tools = [{"tool": s.name, "input": s.input, "output": s.output} for s in (t.steps if t else []) if s.kind == "tool" and s.status == "ok"]
         return {"ready": True, "tools": tools}
 
+    async def latest_prompt(self, tenant_id: str, agent: str) -> tuple[int, str] | None:
+        """(version, text) of the agent's newest prompt in the platform's prompt history, or None."""
+        row = await self.pool.fetchrow(
+            "select n, text from prompt_version where tenant_id = $1 and agent = $2 order by n desc limit 1", tenant_id, agent.strip().lower())
+        return (row["n"], row["text"]) if row else None
+
     async def trace(self, job_id: str) -> Trace | None:
         job = await kap_store.get_job(self.pool, job_id)
         if job is None:

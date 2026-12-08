@@ -12,6 +12,8 @@
 
 Step settings from the designer that are honoured:
   agent / aggregator  timeout, retries, onErr (Use the failure path | Continue without this result | Stop the workflow)
+  agent               run = "platform": one model call with the agent's newest saved prompt (prompt history), no KAP
+                      job and no wait in KAP's queue — only for agents without tools; max_tokens (default 1000)
   aggregator          merge (Merge all results → the aggregator agent combines | First successful result), wait
   router              by (Rule-based conditions → words of the conditions | an agent's name → the model decides), def
   validator           check, onFail (Use the fallback | Stop and return an explanation)
@@ -22,6 +24,7 @@ Step settings from the designer that are honoured:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -280,6 +283,8 @@ class Tick:
                 await self.finish_step(nid, answer)
             else:
                 await self.fail_step(nid, "No step produced an answer.", "Stop the workflow")
+        elif kind == "agent" and self.direct(nid):
+            await self.answer_directly(nid, graph.agent_prompt(request, ins, self.entry_id))
         elif kind == "agent":
             await self.submit(nid, graph.agent_prompt(request, ins, self.entry_id))
         elif kind == "aggregate":
@@ -347,6 +352,34 @@ class Tick:
         else:
             await self.fail_step(nid, f"{check}: failed. {why}".strip(), policy)
 
+    def direct(self, nid: str) -> bool:
+        """An agent step set to run on the platform: one model call, no KAP job (for agents without tools)."""
+        return self.nodes[nid][1] == "agent" and self.p(nid).get("run") == "platform"
+
+    async def answer_directly(self, nid: str, prompt: str) -> None:
+        """The agent's newest saved prompt (the platform's prompt history) as the system message and the
+        step's prompt as the user message, straight to the model server: no wait in KAP's queue."""
+        name = self.nodes[nid][2]
+        saved = await self.st.latest_prompt(self.tid, name)
+        if saved is None:
+            await self.fail_step(nid, f"{name} has no saved prompt in the platform's prompt history; save it, or run the step in KAP.")
+            return
+        n, system = saved
+        tries = graph.int_or(self.p(nid).get("retries"), 1) + 1
+        why = "the model gave an empty answer"
+        for attempt in range(1, tries + 1):
+            try:
+                text = await (await self.model()).complete(
+                    [{"role": "system", "content": system}, {"role": "user", "content": prompt}], graph.int_or(self.p(nid).get("max_tokens"), 1000))
+            except Exception as exc:  # the model server failed: try again, then the step fails
+                why = f"the model server failed: {exc}"
+                continue
+            if text.strip():
+                retried = f" after {attempt - 1} retry" if attempt > 1 else ""
+                await self.finish_step(nid, text.strip(), f"Answered on the platform with prompt v{n} (no KAP job){retried}", input=prompt, attempts=attempt)
+                return
+        await self.fail_step(nid, f"No answer: {why}.")
+
     async def series_step(self, nid: str, ins: list[tuple[str, str, str]]) -> None:
         """Indicator series: fill in every value of the series the data step's facts ask for, read from
         KAP's observations in one call each. Facts that ask for none are passed on unchanged."""
@@ -410,8 +443,15 @@ class Tick:
                 ready = [nid for nid in ready if nid not in self.deferred]
                 for nid in skipped:
                     await self.set_step(nid, status="skipped")
+                together = [nid for nid in ready if self.direct(nid)]
                 for nid in ready:
-                    await self.start(nid)
+                    if nid not in together:
+                        await self.start(nid)
+                # agent steps run on the platform wait for the model: side by side (the follow-ups never
+                # hold up the composer); a Stop raised by one is raised once all have finished
+                for res in await asyncio.gather(*(self.start(nid) for nid in together), return_exceptions=True):
+                    if isinstance(res, BaseException):
+                        raise res
                 if not ready and not skipped:
                     break
         except Stop as stop:

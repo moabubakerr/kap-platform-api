@@ -99,6 +99,10 @@ class MemoryWfStore:
     async def trace(self, job_id):
         return None
 
+    async def latest_prompt(self, tenant_id, agent):
+        versions = self.db.setdefault("prompts", {}).get(agent.strip().lower()) or []
+        return (len(versions), versions[-1]) if versions else None
+
     async def job_data(self, job_id):
         return copy.deepcopy(self.db.setdefault("job_data", {}).get(job_id, {"ready": True, "tools": []}))
 
@@ -162,13 +166,20 @@ class FakeModel:
 
     def __init__(self, route: int = 1, check: bool = True, reason: str = "ok"):
         self.route, self.check, self.reason = route, check, reason
+        self.agent_reply: Any = "Written by the model."
         self.calls: list[list[dict[str, str]]] = []
 
     async def complete(self, messages, max_tokens=400):
         self.calls.append(messages)
-        if "route" in messages[0]["content"]:
+        system = messages[0]["content"]
+        if "You route a request" in system:
             return json.dumps({"route": self.route, "reason": self.reason})
-        return json.dumps({"pass": self.check, "reason": self.reason})
+        if "You check an answer" in system:
+            return json.dumps({"pass": self.check, "reason": self.reason})
+        # an agent step run on the platform: its saved prompt is the system message
+        if isinstance(self.agent_reply, Exception):
+            raise self.agent_reply
+        return self.agent_reply
 
     async def aclose(self):
         pass
