@@ -63,6 +63,41 @@ def test_oxford_tools_are_never_guessed():
     assert setup.oxford_tools(Api([{"name": "x", "allowed_tools": ["find_indicator"]}])) == ["oxford_economic_analysis", "oxford_economic_data"]
 
 
+class RecordingApi:
+    tenant, dry = "t-1", False
+
+    def __init__(self, providers):
+        self.providers, self.calls = providers, []
+
+    def kap_all(self, path):
+        return self.providers
+
+    def kap(self, method, path, body=None, params=None):
+        self.calls.append((method, path, body))
+        return {"status": "ok"}
+
+
+PROVIDERS = [{"id": "p1", "name": "agent_default", "model_type": "chat", "base_url": "http://sceai-stand-vllm:8000/v1"},
+             {"id": "p2", "name": "chat_default", "model_type": "chat", "base_url": "http://sceai-stand-vllm:8000/v1"},
+             {"id": "p3", "name": "embed_default", "model_type": "embedding", "base_url": "http://sceai-stand-ollama:11434/v1"}]
+
+
+def test_use_gateway_changes_only_agent_defaults_base_url():
+    api = RecordingApi(PROVIDERS)
+    assert setup.check_models(api, setup.DEFAULT_GATEWAY)
+    assert api.calls == [("PATCH", "model-providers/p1", {"settings": {"base_url": "http://platform-gateway:8090/t/t-1/p/agent_default/v1"}}),
+                         ("POST", "model-providers/p1/check", None)]
+
+
+def test_without_use_gateway_nothing_changes():
+    api = RecordingApi(PROVIDERS)
+    assert setup.check_models(api)
+    assert api.calls == []
+    # already through the gateway: nothing to do either
+    api = RecordingApi([{**PROVIDERS[0], "base_url": "http://platform-gateway:8090/t/t-1/p/agent_default/v1"}] + PROVIDERS[1:])
+    assert setup.check_models(api, setup.DEFAULT_GATEWAY) and api.calls == []
+
+
 def test_articles_are_checked_once_a_day():
     # KAP refuses sync intervals over 1 day ("less than or equal to 1 day")
     by = {s[0]: s for s in setup.SOURCES}

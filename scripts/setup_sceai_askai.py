@@ -228,7 +228,49 @@ def urls_in(x: Any) -> list[str]:
     return []
 
 
-def check_models(api: Api) -> bool:
+DEFAULT_GATEWAY = "http://platform-gateway:8090"
+
+
+def background_runs() -> list[str]:
+    """pids of this script's background part already running (Linux /proc; none elsewhere)."""
+    me, out = str(os.getpid()), []
+    for p in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            cmd = (p / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if p.name != me and any(c.endswith(b"setup_sceai_askai.py") for c in cmd) and b"--finish" in cmd:
+            out.append(p.name)
+    return out
+
+
+def gateway_url(gateway: str, tenant: str, provider: str = "agent_default") -> str:
+    return f"{gateway.rstrip('/')}/t/{tenant}/p/{provider}/v1"
+
+
+def use_gateway(api: Api, m: dict, gateway: str) -> bool:
+    """Point agent_default's base URL at platform-gateway, which forwards to the same model and records
+    every call (tool results, traces, charts, the numeric check's evidence). Only the URL changes."""
+    old = (m.get("settings") or {}).get("base_url") or m.get("base_url") or "?"
+    new = gateway_url(gateway, api.tenant)
+    try:
+        api.kap("PATCH", f"model-providers/{m['id']}", {"settings": {"base_url": new}})
+    except ApiError as e:
+        fail(f"agent_default: KAP refused the new base URL ({e})")
+        return False
+    ok(f"agent_default now goes through platform-gateway: {new}")
+    print(f"        (it was {old}; to undo, set that base URL again in the console's Model providers)")
+    if api.dry:
+        return True
+    try:
+        r = api.kap("POST", f"model-providers/{m['id']}/check")
+        (ok if r.get("status") == "ok" else warn)(f"agent_default check through the gateway: {r.get('status')} {r.get('reason_code') or ''}")
+    except ApiError as e:
+        warn(f"agent_default check through the gateway failed: {e} (is platform-gateway up, and reachable from KAP as {gateway}?)")
+    return True
+
+
+def check_models(api: Api, gateway: str | None = None) -> bool:
     step("1. Model providers (agent_default, chat_default, embed_default)")
     try:
         models = by_name(api.kap_all("model-providers"))
@@ -245,9 +287,12 @@ def check_models(api: Api) -> bool:
         urls = urls_in({k: v for k, v in m.items() if k not in ("id",)})
         ok(f"{n} · {m.get('model_type', '?')} · {', '.join(urls) or 'no URL shown'}")
         if n == "agent_default" and urls and not any("platform-gateway" in u for u in urls):
+            if gateway:
+                good = use_gateway(api, m, gateway) and good
+                continue
             warn("agent_default does not go through platform-gateway: runs will work, but traces, tool results, "
-                 "charts, the numeric check's evidence and evaluation grounding will be empty. Point its base URL at "
-                 f"http://platform-gateway:8090/t/{api.tenant}/p/agent_default/v1")
+                 "charts, the numeric check's evidence and evaluation grounding will be empty. Run again with "
+                 f"--use-gateway to point its base URL at {gateway_url(DEFAULT_GATEWAY, api.tenant)}")
     return good
 
 
@@ -780,6 +825,9 @@ def main() -> int:
     ap.add_argument("--eval-wait", type=float, default=60, help="minutes to wait for evaluation runs (0 = start them and exit)")
     ap.add_argument("--gate", type=float, default=0.8, help="pass rate reported as the publish gate (default 0.8)")
     ap.add_argument("--skip-eval", action="store_true")
+    ap.add_argument("--use-gateway", nargs="?", const=DEFAULT_GATEWAY, metavar="GATEWAY_URL",
+                    help=f"point agent_default's base URL at platform-gateway (default {DEFAULT_GATEWAY}, as KAP reaches it), "
+                         "so runs record tool results, traces and charts")
     ap.add_argument("--dry-run", action="store_true", help="only read; print what would be created")
     ap.add_argument("--foreground", action="store_true", help="wait for ingestion, test and evaluate here instead of in the background")
     ap.add_argument("--finish", action="store_true", help="only wait for ingestion, then test and evaluate (what the background part runs)")
@@ -825,7 +873,7 @@ def main() -> int:
         finish(api, a)
         return 0
 
-    if not check_models(api):
+    if not check_models(api, a.use_gateway):
         print("\nStopped: add the missing model providers first.")
         return 1
     ensure_connectors(api, endpoint, ak, sk)
@@ -839,9 +887,13 @@ def main() -> int:
             evaluate(api, versions, 0, a.gate)
     elif a.foreground:
         finish(api, a)
+    elif running := background_runs():
+        step("Background")
+        ok(f"the background part is already running (pid {', '.join(running)}): not starting another")
+        print(f"   follow it:  tail -f {a.log}")
     else:
         # waiting for ingestion takes long: the rest (wait, test run, evaluation) goes on in the background
-        args = [sys.executable, str(pathlib.Path(__file__).resolve()), "--finish", "--url", a.url, "--env", a.env, "--tenant", a.tenant,
+        args =[sys.executable, str(pathlib.Path(__file__).resolve()), "--finish", "--url", a.url, "--env", a.env, "--tenant", a.tenant,
                 "--ingest-wait", str(a.ingest_wait), "--eval-wait", str(a.eval_wait), "--gate", str(a.gate)] + (["--skip-eval"] if a.skip_eval else [])
         log = open(pathlib.Path(a.log).expanduser(), "a", encoding="utf-8")
         p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
