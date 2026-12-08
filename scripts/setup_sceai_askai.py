@@ -159,11 +159,11 @@ class Api:
                 msg = kap.get("message") or j.get("message") or raw
                 errs = ((kap.get("data") or {}).get("errors") or kap.get("errors") or kap.get("detail")
                         or kap.get("data") or (j.get("data") or {}).get("errors") or j.get("detail"))
-                if errs:
-                    msg += " " + json.dumps(errs)[:600]
+                if msg != raw:
+                    msg += " " + (json.dumps(errs) if errs else raw)[:1000]  # KAP's reason, or the whole answer
             except ValueError:
                 msg = raw
-            raise ApiError(e.code, str(msg)[:900]) from None
+            raise ApiError(e.code, str(msg)[:1400]) from None
         except urllib.error.URLError as e:
             raise ApiError(0, f"cannot reach {url}: {e.reason}") from None
         except (ConnectionError, TimeoutError, http.client.HTTPException) as e:  # reset or closed mid-request
@@ -254,6 +254,19 @@ def check_models(api: Api) -> bool:
 # KAP has no "never" sync (the interval must be positive), and a pipeline run also checks the bucket,
 # so a one-year interval means: files come in only when the pipeline is run manually.
 MANUAL = "P365D"
+MANUAL_FALLBACKS = (MANUAL, "P30D", "P7D")   # if KAP refuses a year, the longest interval it takes
+
+
+def set_interval(api: Api, c: dict, interval: str) -> tuple[str | None, list[str]]:
+    """PATCH the connector's sync interval; for manual, the longest that KAP accepts. (interval set, refusals)"""
+    refused = []
+    for iv in (MANUAL_FALLBACKS if interval == MANUAL else (interval,)):
+        try:
+            api.kap("PATCH", f"connectors/{c['id']}", {"settings": {"sync": {"interval": iv}}})
+            return iv, refused
+        except ApiError as e:
+            refused.append(f"{iv}: {e}")
+    return None, refused
 SOURCES = (("askai_ind_s3", "indicators/", "**/*.csv", "PT1M"),   # indicators: new data is picked up within a minute
            ("askai_art_s3", "articles/", "**/*.docx", MANUAL))     # articles: summarising is slow, run by hand
 
@@ -279,12 +292,14 @@ def ensure_connectors(api: Api, endpoint: str, ak: str, sk: str) -> bool:
             sel = ((c.get("settings") or {}).get("object_selector") or {})
             ok(f"{name} exists (bucket {(c.get('config') or {}).get('bucket_name')}, prefix {sel.get('prefix')})")
             cur = ((c.get("settings") or {}).get("sync") or {}).get("interval")
-            if cur != interval:
-                try:
-                    api.kap("PATCH", f"connectors/{c['id']}", {"settings": {"sync": {"interval": interval}}})
-                    ok(f"{name} now checks the bucket {when} (was {cur})")
-                except ApiError as e:
-                    warn(f"{name}: could not change how often it checks the bucket ({e})")
+            if cur != interval and not (interval == MANUAL and cur in MANUAL_FALLBACKS):
+                iv, refused = set_interval(api, c, interval)
+                for r in refused:
+                    warn(f"{name}: KAP refused interval {r}")
+                if iv:
+                    ok(f"{name} now checks the bucket {when} (interval {iv}, was {cur})")
+                else:
+                    warn(f"{name}: could not change how often it checks the bucket")
         else:
             if not (ak and sk):
                 fail(f"{name}: no S3 keys (PLATFORM_S3_ACCESS_KEY / PLATFORM_S3_SECRET_KEY in .env, or --s3-access-key/--s3-secret-key)")
