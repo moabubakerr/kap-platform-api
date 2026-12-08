@@ -113,6 +113,9 @@ class MemoryWfStore:
     async def feedback(self, run_id):
         return [copy.deepcopy(f) for f in reversed(self.db.get("feedback", [])) if f["run_id"] == run_id]
 
+    async def published_changes(self, tenant_id, source_name, secret_key, detail_ids):
+        return [r for r in self.db.get("published", []) if r["detail_id"] in detail_ids]
+
     async def catalogue_by_names(self, tenant_id, source_name, secret_key, names):
         rows = self.db.setdefault("catalogue", {}).get(source_name)
         if isinstance(rows, Exception):

@@ -844,3 +844,12 @@ def test_router_rewrites_a_follow_up_and_shows_examples(env):
     run = start(env, c, input="What was inflation in March 2026?")
     tick(env, run["id"])
     assert get(env, run["id"])["question"] is None and not any("You rewrite" in m[0]["content"] for m in model.calls)
+
+
+def test_indicator_details_attaches_sceai_published_changes(env):
+    from decimal import Decimal
+    env["db"]["catalogue"] = {"scai_indicators": [GDP_ROW]}
+    env["db"]["published"] = [{"detail_id": "fc6dccb5-e101-48bd-6a30-08dea2389ab1", "period": "2025-10-01", "granularity": "quarterly",
+                               "quarterly_yoy_percent": Decimal("2.9"), "quarterly_qoq_percent": Decimal("-0.44")}]
+    d, prompt = details_run(env)
+    assert d["note"].endswith("; SCEAI's published changes for 1 value") and '"yoy_pct": "2.9"' in prompt and '"prev_pct": "-0.44"' in prompt

@@ -77,3 +77,21 @@ def test_overview_for_a_given_year_or_quarter():
     assert [o["period_start"] for o in overview.select(quarters, "q", (2025, 4))] == ["2025-07-01", "2025-10-01"]
     assert [o["period_start"] for o in overview.select(quarters, "q", (2025, None))] == ["2025-07-01", "2025-10-01"]  # the year's last reading
     assert [o["period_start"] for o in overview.select(quarters, "q", None)] == ["2025-07-01", "2025-10-01"]
+
+
+def test_sceai_published_changes_are_attached_to_the_values():
+    """Growth answered with SCEAI's own vetted figures (Ask AI v2's preferred_change_field), not derived ones."""
+    from decimal import Decimal
+    facts = {"indicators": [
+        {"name": "Real GDP", "unit": "Bn QAR", "external_id": GDP, "values": [{"period": "2025-10-01", "value": "185.17"}, {"period": "2025-07-01", "value": "186.0"}]},
+        {"name": "Inflation", "unit": "%", "external_id": "cms.e4293295fb4346b07ac508dec461c23d.m.overall", "values": [{"period": "2026-04-01", "value": "2.6"}]},
+    ]}
+    rows = [{"detail_id": "fc6dccb5-e101-48bd-6a30-08dea2389ab1", "period": "2025-10-01", "granularity": "quarterly",
+             "quarterly_qoq_percent": Decimal("-0.440"), "quarterly_yoy_percent": Decimal("2.9017"), "quarterly_qoq_pp": None},
+            {"detail_id": "e4293295-fb43-46b0-7ac5-08dec461c23d", "period": "2026-04-01", "granularity": "monthly",
+             "monthly_yoy_pp": Decimal("1.10"), "monthly_mom_pp": Decimal("-1.57"), "monthly_yoy_percent": Decimal("73.3")}]
+    out, n = details.attach_changes(facts, rows)
+    gdp, cpi = out["indicators"]
+    assert n == 2 and gdp["values"][0] == {"period": "2025-10-01", "value": "185.17", "yoy_pct": "2.9017", "prev_pct": "-0.44"}
+    assert "yoy_pct" not in gdp["values"][1]  # no published row for Q3 here
+    assert cpi["values"][0]["yoy_pp"] == "1.1" and cpi["values"][0]["prev_pp"] == "-1.57" and "yoy_pct" not in cpi["values"][0]  # a rate: points

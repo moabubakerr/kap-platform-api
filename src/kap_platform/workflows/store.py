@@ -204,6 +204,23 @@ class WfStore:
                 [n.strip().lower() for n in names])
         return [dict(r) for r in rows]
 
+    async def published_changes(self, tenant_id: str, source_name: str, secret_key: str, detail_ids: list[str]) -> list[dict[str, Any]] | None:
+        """SCEAI's own published changes (published_data_points: year-on-year and period-on-period, in % and in
+        points) of these published details, for Qatar (blank country). None when no such source exists."""
+        params = await self._source_params(tenant_id, source_name, secret_key)
+        if params is None:
+            return None
+        async with open_source(params) as session:
+            rows = await session.fetch(
+                """select lower(published_indicator_detail_id) as detail_id, period_date::text as period, granularity,
+                          monthly_mom_percent, monthly_mom_pp, monthly_yoy_percent, monthly_yoy_pp,
+                          quarterly_qoq_percent, quarterly_qoq_pp, quarterly_yoy_percent, quarterly_yoy_pp,
+                          yearly_yoy_percent, yearly_yoy_pp
+                     from published_data_points
+                    where lower(published_indicator_detail_id) = any($1::text[]) and coalesce(nullif(trim(country_en), ''), 'Qatar') = 'Qatar'""",
+                [d.lower() for d in detail_ids])
+        return [dict(r) for r in rows]
+
     async def _source_params(self, tenant_id: str, source_name: str, secret_key: str) -> SourceParams | None:
         src = await self.pool.fetchrow(
             "select host, port, database, username, password_enc, sslmode from pg_source where tenant_id = $1 and name = $2", tenant_id, source_name)

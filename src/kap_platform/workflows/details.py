@@ -131,3 +131,44 @@ def enrich(facts: Mapping[str, Any], rows: list[Mapping[str, Any]]) -> tuple[dic
             added.append("definition")
         notes.append(f"{name}: " + (", ".join(added) if added else "nothing to add"))
     return out, "; ".join(notes) + " (from SCEAI's catalogue)" if notes else "No catalogue entries to add."
+
+
+_PREVIOUS = {"monthly": "monthly_mom", "quarterly": "quarterly_qoq"}  # the change from the previous month or quarter
+
+
+def _plain(v: Any) -> str | None:
+    if v is None or v == "":
+        return None
+    s = format(v, "f") if not isinstance(v, str) else v
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+def attach_changes(facts: Mapping[str, Any], rows: list[Mapping[str, Any]]) -> tuple[dict[str, Any], int]:
+    """(facts with SCEAI's published changes on each value it has them for, how many values got them).
+
+    SCEAI publishes its own vetted changes per period (published_data_points), so a growth question is answered
+    with SCEAI's figure rather than one derived here or by a model (Ask AI v2's preferred_change_field).
+    On a value: yoy_pct / yoy_pp = year-on-year (in %, or in percentage points for an indicator in %);
+    prev_pct / prev_pp = from the previous month or quarter."""
+    by = {(str(r.get("detail_id") or "").lower(), str(r.get("period") or "")[:10]): r for r in rows}
+    out = json.loads(json.dumps(facts))
+    n = 0
+    for ind in out.get("indicators") or []:
+        did = detail_id(external_id_of(ind))
+        if not did:
+            continue
+        rate = str(ind.get("unit") or "").strip() == "%"
+        suffix, key = ("pp", "pp") if rate else ("percent", "pct")
+        for v in ind.get("values") or []:
+            r = by.get((did, str(v.get("period") or "")[:10])) if isinstance(v, dict) else None
+            if not r:
+                continue
+            gran = str(r.get("granularity") or "").lower()
+            yoy = _plain(r.get(f"{gran}_yoy_{suffix}"))
+            prev = _plain(r.get(f"{_PREVIOUS[gran]}_{suffix}")) if gran in _PREVIOUS else None
+            if yoy is not None:
+                v[f"yoy_{key}"] = yoy
+            if prev is not None:
+                v[f"prev_{key}"] = prev
+            n += yoy is not None or prev is not None
+    return out, n
