@@ -188,7 +188,20 @@ class Tick:
         limit = graph.seconds(self.p(nid).get("timeout"), 60)
         started = _ts(s.started_at)
         if started and _now() - started > timedelta(seconds=limit):
+            # the job is given up: stop it in KAP too, or it still runs later and holds the tenant's slot
+            await self.cancel_job(nid)
             await self.retry_or_fail(nid, f"No answer within the step's time limit ({self.p(nid).get('timeout') or '60 s'}).")
+
+    async def cancel_job(self, nid: str) -> None:
+        """Ask KAP to stop the step's job (waiting or running); a refusal is logged, never raised."""
+        s = self.steps[nid]
+        agent_id = self.run["agents"].get(self.nodes[nid][2])
+        if not (s.job_id and agent_id):
+            return
+        try:
+            await self.kap.cancel_agent_job(self.tid, agent_id, s.job_id)
+        except (KapError, KeyError) as exc:
+            log.warning("could not cancel KAP job %s of run %s: %s", s.job_id, self.run["id"], exc)
 
     async def retry_or_fail(self, nid: str, reason: str) -> None:
         s = self.steps[nid]

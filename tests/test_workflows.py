@@ -592,3 +592,21 @@ def test_fallback_chosen_by_the_router_says_so(env):
     r = get(env, run["id"])
     note = next(s["note"] for s in r["steps"] if s["node_id"] == "oos")
     assert r["answer"] == "Outside what I can answer." and note == "Template answer returned because Router chose this path"
+
+
+def test_step_time_limit_cancels_the_kap_job(env):
+    """A step given up on (time limit) stops its KAP job too, or the job still runs later and holds the
+    tenant's slot in KAP's queue; a retry then submits a new job, and only that one stays open."""
+    kap, db = env["kap"], env["db"]
+    c = {**SEQ, "np": {"a": {"timeout": "30 s", "retries": "1"}}}
+    run = start(env, c)
+    tick(env, run["id"])
+    first = kap.open_jobs("ind_agent")[0]["id"]
+    db["steps"][run["id"]]["a"].started_at = runner._now() - timedelta(seconds=31)
+    tick(env, run["id"])
+    assert kap.jobs[first]["status"] == "cancelled"
+    open_ = kap.open_jobs("ind_agent")
+    assert len(open_) == 1 and open_[0]["id"] != first  # the retry
+    db["steps"][run["id"]]["a"].started_at = runner._now() - timedelta(seconds=31)
+    tick(env, run["id"])
+    assert kap.jobs[open_[0]["id"]]["status"] == "cancelled" and get(env, run["id"])["status"] == "failed"
