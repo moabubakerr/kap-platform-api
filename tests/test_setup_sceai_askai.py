@@ -171,3 +171,13 @@ def test_oxford_queues_behind_the_sceai_data_step():
     assert [e[0] for e in cfg["edges"] if e[1] == "ox"] == ["r1"]
     order = [n[0] for n in cfg["nodes"]]
     assert order.index("a1") < order.index("ox")
+
+
+def test_oxford_failure_answers_in_the_oxford_half():
+    """Oxford's MCP server failing (ConnectError, McpError) left combined answers without an Oxford half; a
+    fallback labelled with "Oxford" now says it is unavailable, and the Ask AI app files it under Oxford."""
+    cfg = setup.wf_combined()["cfg"]
+    fb = [e[1] for e in cfg["edges"] if e[0] == "ox" and e[2] == "fallback"]
+    assert fb == ["f4"] and "oxford" in next(n[2] for n in cfg["nodes"] if n[0] == "f4").lower()
+    assert cfg["np"]["f4"]["text"] == setup.OXFORD_DOWN_TEXT and "onErr" not in cfg["np"]["ox"]
+    assert not any(e[0] == "ox" and e[1] == "f2" for e in cfg["edges"])  # SCEAI's own fallback is not involved

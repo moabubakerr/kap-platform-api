@@ -640,7 +640,7 @@ def wf_combined() -> dict:
              ["d1", "tool", "Indicator details", "indicator_details"],
              ["a3", "agent", "askai_composer_agent", ""], ["v1", "review", "SCEAI", "Validation"],
              ["a4", "agent", "askai_articles_agent", ""], ["a5", "agent", "askai_about_agent", ""],
-             ["ox", "agent", "askai_oxford_agent", ""],
+             ["ox", "agent", "askai_oxford_agent", ""], ["f4", "fallback", "Oxford unavailable", "Fallback"],
              ["f2", "fallback", "SCEAI not confirmed", "Fallback"], ["f3", "fallback", "Out of scope", "Fallback"],
              ["out", "output", "Answer", ""]]
     # the SCEAI edges into the answer come before Oxford's, so SCEAI's part is first.
@@ -653,16 +653,17 @@ def wf_combined() -> dict:
              ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
              ["a1", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
              ["v1", "out", "seq", "", ""], ["a4", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
-             ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["ox", "out", "seq", "", ""],
+             ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["ox", "out", "seq", "", ""], ["f4", "out", "seq", "", ""], ["ox", "f4", "fallback", "step fails", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""],
              ["a3", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""], ["a4", "f2", "fallback", "step fails", ""], ["a5", "f2", "fallback", "step fails", ""]]
     np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": DATA_NP, "s1": SERIES_NP, "d1": DETAILS_NP, "a3": PLATFORM_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
-           "ox": {**AGENT_NP, "onErr": "Continue without this result"},
+           # Oxford down (its MCP server: ConnectError, McpError; 8 Dec 2026): say so in the Oxford half instead of dropping it
+           "ox": AGENT_NP, "f4": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback"},
            "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
     pos = {"in": [8, 220], "r1": [200, 160], "a1": [420, 60], "s1": [640, 60], "d1": [860, 60], "a3": [1080, 60], "v1": [1300, 60], "a4": [420, 160],
-           "a5": [420, 250], "f3": [420, 340], "f2": [1300, 200], "ox": [420, 460], "out": [1520, 220]}
+           "a5": [420, 250], "f3": [420, 340], "f2": [1300, 200], "ox": [420, 460], "f4": [860, 460], "out": [1520, 220]}
     return {"n": "Ask AI combined", "purpose": "SCEAI's answer and Oxford Economics' view side by side",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing · Parallel", nodes, edges, np_, pos)}
 
