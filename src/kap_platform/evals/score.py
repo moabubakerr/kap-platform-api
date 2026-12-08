@@ -122,11 +122,26 @@ def term_found(term: str, answer: str) -> bool:
             continue
         if words is None:
             words = f" {_norm_text(answer).replace('-', ' ')} "
-        needle = _norm_text(alt).replace("-", " ")
+        needle = _norm_text(alt).replace("-", " ") or alt.strip()
+        if not needle:
+            continue
+        # a symbol such as "%": anywhere ("2.9%" is one token, so it is never a whole word)
+        if not re.search(r"\w", needle):
+            if needle in words:
+                return True
+            continue
+        # Arabic attaches prefixes to the word: "لأسعار" (ل + أسعار), "والأسعار", "بالتضخم"
+        if _ARABIC.search(needle):
+            if re.search(rf"(?<=\s)(?:[وفبلك])?(?:ال|لل)?{re.escape(needle)}(?=\s)", words):
+                return True
+            continue
         # whole words only: "rate" does not match "rates"
-        if needle and f" {needle} " in words:
+        if f" {needle} " in words:
             return True
     return False
+
+
+_ARABIC = re.compile(r"[؀-ۿ]")
 
 
 def run_checks(answer: str, must_include: Iterable[str], must_not_include: Iterable[str]) -> list[dict[str, Any]]:

@@ -459,9 +459,13 @@ class Tick:
             await self.fail_step(nid, "Nothing to work on: the earlier steps produced no facts.")
             return
         facts = series.parse_facts(text)
+        finer = await self.latest_at_finest(nid, facts) if facts else []
         wanted = series.requests(facts)
         if facts is None or not wanted:
-            await self.finish_step(nid, text, "No series asked for; the facts are passed on unchanged.")
+            if finer:
+                await self.finish_step(nid, json.dumps(facts, ensure_ascii=False), "; ".join(finer) + " (the latest at the finest frequency)")
+            else:
+                await self.finish_step(nid, text, "No series asked for; the facts are passed on unchanged.")
             return
         p = self.p(nid)
         name = p.get("collection") or "askai_indicators"
@@ -475,7 +479,31 @@ class Tick:
             await self.fail_step(nid, f"KAP did not return the series: {exc}")
             return
         out, note = series.fill(facts, fetched, graph.int_or(p.get("max"), series.MAX_POINTS))
+        if finer:
+            note = "; ".join(finer) + " (the latest at the finest frequency); " + note
         await self.finish_step(nid, json.dumps(out, ensure_ascii=False), note)
+
+    async def latest_at_finest(self, nid: str, facts: dict[str, Any]) -> list[str]:
+        """A "latest" value at the finest frequency with data, whatever frequency the data agent took (it answered
+        "the latest Real GDP" with 2025, not Q4 2025). Not when the question names a period or asks for annual
+        figures. Changes facts in place; returns notes. A KAP failure leaves the facts as they are."""
+        if overview.period_of(self.question) or series.asks_for_annual(self.question):
+            return []
+        todo = [(ind, c) for ind in facts.get("indicators") or [] if (c := series.finer_candidates(ind))]
+        if not todo:
+            return []
+        notes = []
+        try:
+            cid = await self.kap.collection_id(self.tid, self.p(nid).get("collection") or "askai_indicators")
+            for ind, candidates in todo if cid else []:
+                for freq, ext in candidates:
+                    old = ind.get("frequency") or "?"
+                    if series.use_latest(ind, freq, ext, await self.kap.indicator_observations(self.tid, cid, ext)):
+                        notes.append(f"{ind.get('name') or ext}: {old} → {freq}")
+                        break
+        except KapError as exc:
+            log.warning("finer series not read in run %s: %s", self.run["id"], exc)
+        return notes
 
     async def overview_step(self, nid: str) -> None:
         """Economy overview: SCEAI's headline indicators (the step's "names"), each with its latest value and

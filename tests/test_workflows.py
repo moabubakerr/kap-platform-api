@@ -1,5 +1,6 @@
 """Workflows: graph rules, API contract and runs (fake store, KAP and model server)."""
 import asyncio
+import json
 from datetime import timedelta
 
 import pytest
@@ -875,3 +876,29 @@ def test_question_rewrite_is_a_step_of_its_own(env):
     tick(env, run["id"])
     q = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "q")
     assert q["output"] == "What is inflation?" and q["note"] == "No conversation so far; passed on unchanged."
+
+
+def test_latest_is_taken_at_the_finest_frequency(env):
+    """Evaluation, 8 Dec 2026: "What is the latest value of Real GDP?" was answered with 2025 (annual, 736.6)
+    instead of Q4 2025 (185.2): the series step replaces a "latest" annual value with the finer series' newest."""
+    kap = env["kap"]
+    kap.observations[GDP.replace(".a.", ".q.")] = [{"period_start": "2025-07-01", "period_type": "quarter", "value": "186.0"},
+                                                    {"period_start": "2025-10-01", "period_type": "quarter", "value": "185.17"}]
+    latest = ('{"indicators": [{"name": "Real GDP", "unit": "QAR", "external_id": "' + GDP + '", "frequency": "A", '
+              '"values": [{"period": "2025-01-01", "value": "736.638"}], "result": {"kind": "latest", "value": "736.638"}}]}')
+
+    def series_step(question):
+        run = start(env, SERIES, input=question)
+        tick(env, run["id"])
+        kap.finish("ind_agent", latest)
+        tick(env, run["id"])
+        return next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "s")
+
+    s = series_step("What is the latest value of Real GDP?")
+    assert s["note"] == "Real GDP: A → Q (the latest at the finest frequency)"
+    ind = json.loads(s["output"])["indicators"][0]
+    assert ind["frequency"] == "Q" and ind["external_id"].endswith(".q.overall") and ind["values"][0]["value"] == "185.17"
+    assert ind["result"] == {"kind": "latest", "value": None}
+    # asked for the year, or for a period: the agent's value stays
+    for q in ("What is the latest annual Real GDP?", "What was Real GDP in 2025?"):
+        assert series_step(q)["note"].startswith("No series asked for")

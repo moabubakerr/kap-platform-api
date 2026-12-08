@@ -167,3 +167,15 @@ def test_workflow_schedule_watches_its_agents_collections(env):
     db["exports"] = {"docs": now}  # not a collection of ind_agent
     assert asyncio.run(schedule.schedule_tick(env["pool"], env["kap"], env["settings"], now)) == []
     assert db["schedules"][r.json()["id"]]["data_seen_at"] is None
+
+
+def test_platform_tool_steps_are_the_judges_evidence_too(env):
+    """The judge called SCEAI's published changes "not supported by the evidence": they come from the platform's
+    tool steps (series, details), not from KAP's traces. Their output is part of the evidence now."""
+    cfg = {**CFG, "nodes": [["in", "entry", "Request", ""], ["a", "agent", "ind_agent", ""], ["s", "tool", "Indicator series", "indicator_series"],
+                            ["out", "output", "Answer", ""]],
+           "edges": [["in", "a", "seq", "", ""], ["a", "s", "seq", "", ""], ["s", "out", "seq", "", ""]]}
+    env["c"].put(f"{BASE}/workflows/ind_answer", json={"doc": {**DOC, "vers": [{"v": "v2", "st": "Draft", "cfg": cfg}, {"v": "v1", "st": "Published", "cfg": CFG}]}}, headers=AUTH)
+    run_workflow_eval(env, '{"indicators": [{"name": "Inflation", "values": [{"period": "2026-04-01", "value": "2.62", "yoy_pp": "1.98"}]}]}', "2.98")
+    evidence = next(c["evidence"] for c in env["judge"].calls if c["question"] == Q1)
+    assert evidence and '[Indicator series] {"indicators"' in evidence and '"yoy_pp": "1.98"' in evidence

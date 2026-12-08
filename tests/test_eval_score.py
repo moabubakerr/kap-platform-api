@@ -124,3 +124,12 @@ def test_judge_messages_and_parsing():
         parse_verdict("no json here")
     with pytest.raises(ValueError):
         parse_verdict('{"grounding": 3}')
+
+
+def test_symbols_and_arabic_prefixes_are_found():
+    """8 Dec 2026: "missing '%'" next to "2.9%", and "missing 'الأسعار'" next to "لأسعار السلع"."""
+    from kap_platform.evals.score import term_found
+    assert term_found("%", "The growth rate was 2.9% year-on-year.") and not term_found("%", "The growth rate was 2.9.")
+    assert term_found("أسعار", "زيادة المستوى العام لأسعار السلع") and term_found("أسعار", "ارتفاع الأسعار") and term_found("أسعار", "والأسعار")
+    assert not term_found("أسعار", "الاستثمار")
+    assert not term_found("rate", "interest rates")  # English stays whole-word

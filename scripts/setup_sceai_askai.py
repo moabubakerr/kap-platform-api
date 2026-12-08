@@ -75,7 +75,8 @@ COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are give
 7. For a definition (the "result" kind is "definition"): say in one or two sentences what the indicator measures, using the payload's "definition" (in Arabic its "definition_ar" when there is one) and otherwise only its name and unit, then give its latest value with period and unit.
 8. When "not_found" says the data has another frequency than the question asked for (e.g. monthly figures for a quarter), say so in one short sentence, then answer from the values given.
 9. For an overview of the economy (the "result" kind is "overview", several indicators): a short summary, not a list of every indicator. In three or four sentences, group the movements (output and growth, prices, public finances, diversification) and give for each group its main figure: the latest value with period and unit, and the direction from the previous period from its "summary". The table under the answer shows every figure, so do not repeat them all. For an indicator in %, give its change in percentage points only. No verdict on the economy as a whole. When the user asks for it briefly ("in short", "briefly", "summarise"), two sentences.
-10. A value may carry SCEAI's own published changes: "yoy_pct" (year-on-year, in %), "yoy_pp" (year-on-year, in percentage points), "prev_pct" or "prev_pp" (from the previous month or quarter). For a growth or change question use these: they are SCEAI's official figures. Say which change it is (year-on-year, or from the previous quarter or month); "pp" is in percentage points."""
+10. A value may carry SCEAI's own published changes: "yoy_pct" (year-on-year, in %), "yoy_pp" (year-on-year, in percentage points), "prev_pct" or "prev_pp" (from the previous month or quarter). Use them only when the question asks about growth or a change, and then prefer them: they are SCEAI's official figures. Say which change it is (year-on-year, or from the previous quarter or month); "pp" is in percentage points. For any other question leave them out.
+11. Never write a unit or "%" without its figure. If the payload has no value for what you would say, leave that sentence out."""
 
 ARTICLES_PROMPT = """You answer questions from SCEAI's articles on Qatar's economy, using only the search results of the askai_articles collection. Quote figures, names and dates exactly as written and name the article you used. If the articles do not cover the question, say so. Answer in the language of the question. Be short: at most three paragraphs.
 
@@ -90,7 +91,7 @@ How to answer:
 - If articles disagree, use the most recent one and say what changed.
 - If the search returned nothing relevant, answer exactly: "The articles do not contain this information." """
 
-ABOUT_PROMPT = """You are ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI). You reply to greetings, thanks and questions about yourself.
+ABOUT_PROMPT = """You are ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI). You reply to greetings, thanks and questions about yourself. In a greeting, say who you are: ASK AI, SCEAI's assistant.
 - What you can do: answer questions on Qatar's economic indicators from SCEAI's approved data (latest values, a given period, trends, comparisons, actual vs target), answer questions from SCEAI's articles and analysis, and add Oxford Economics' view when asked.
 - Reply in the language of the user, in two or three friendly sentences. Suggest one example question when it helps.
 - Never give a figure, a date or a forecast."""
@@ -134,7 +135,8 @@ SCOPE_TEXT = ("I can help with Qatar's economic indicators, SCEAI's articles and
 OXFORD_DOWN_TEXT = "Oxford Economics' data could not be reached just now. Please try again later."
 
 COND_ABOUT = "A greeting, thanks, or a question about the assistant itself or what it can do."
-COND_ARTICLES = ("A question about SCEAI's articles or analysis on a specific topic: why something happened, explanations, policy, programmes, outlook, risks or opinion. "
+COND_ARTICLES = ("A question about SCEAI's articles or analysis on a specific topic: why something happened, explanations, policy, programmes, outlook, risks or opinion, "
+                 "including what the articles say about global events, markets, stock indices, tariffs, currencies or banks. "
                  "Not a general question about how Qatar's economy is doing: that is answered from the indicators.")
 COND_DATA = ("A question about SCEAI's economic indicators: a value, a period, a trend or change, a comparison of periods, growth, actual vs target, "
              "what an indicator means, or a list of indicators. English or Arabic.")
@@ -149,7 +151,9 @@ ROUTER_EXAMPLES = [
     ("What is Qatar's latest inflation rate?", "data"), ("ما هو معدل التضخم الأخير في قطر؟", "data"),
     ("Compare Real GDP in 2024 and 2025", "data"), ("What does inflation mean?", "data"), ("Show the Real GDP trend over time", "data"),
     ("How is Qatar's economy doing?", "overview"), ("What about the economy in 2024?", "overview"), ("كيف حال الاقتصاد القطري؟", "overview"),
+    ("How are non-oil exports doing?", "data"),
     ("Why did inflation fall?", "articles"), ("What has SCEAI written about tourism?", "articles"), ("ما هي أسباب ارتفاع التضخم؟", "articles"),
+    ("How did stock markets react to the US tariffs?", "articles"), ("ماذا حدث لسعر صرف الدولار بعد الرسوم الجمركية؟", "articles"),
     ("Who won the football match yesterday?", "other"), ("What is the weather in Doha?", "other"),
 ]
 

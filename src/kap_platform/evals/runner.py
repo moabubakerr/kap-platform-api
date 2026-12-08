@@ -178,20 +178,23 @@ async def _follow_wf(st: Any, pool: Any, settings: Settings, run: Mapping[str, A
         })
 
 
-async def _wf_traces(st: Any, pool: Any, run: Mapping[str, Any], r: Mapping[str, Any]) -> tuple[list[str], list[Any], list[str]]:
-    """(trace statuses, traces, step lines) of the agent steps of a question's workflow run."""
+async def _wf_traces(st: Any, pool: Any, run: Mapping[str, Any], r: Mapping[str, Any]) -> tuple[list[str], list[Any], list[str], list[str]]:
+    """(trace statuses, traces, step lines, platform tool results) of a question's workflow run. The platform's tool steps
+    (series, details with SCEAI's published changes, overview) are evidence too: the judge called them "unsupported"."""
     steps = await SERVICES.wf_store(pool).steps(r["wf_run_id"])
-    statuses, traces, lines = [], [], []
+    statuses, traces, lines, tools = [], [], [], []
     for s in sorted(steps.values(), key=lambda s: (s.seq is None, s.seq or 0)):
         if s.seq is None:
             continue
         lines.append(f"{s.label} ({s.kind}): {s.status}")
+        if s.kind == "tool" and s.status == "done" and s.output:
+            tools.append(f"[{s.label}] {s.output[:EVIDENCE_PER_TOOL]}")
         if s.kind in ("agent", "aggregate") and s.job_id:
             ts = await st.trace_status(s.job_id)
             statuses.append(ts or "none")
             if ts in ("linked", "ambiguous", "pending"):
                 traces.append(await st.trace(s.job_id))
-    return statuses, [t for t in traces if t is not None], lines
+    return statuses, [t for t in traces if t is not None], lines, tools
 
 
 async def _score(st: Any, judge: Any, settings: Settings, run: Mapping[str, Any], r: dict[str, Any], options: Mapping[str, Any], pool: Any = None) -> bool:
@@ -199,11 +202,11 @@ async def _score(st: Any, judge: Any, settings: Settings, run: Mapping[str, Any]
     waited = _now() - (_ts(r.get("answered_at")) or _now())
     patient = r.get("job_status") == "succeeded" and waited < timedelta(seconds=settings.eval_trace_wait_s)
     if r.get("wf_run_id"):
-        # a workflow: evidence from every agent step's trace
-        statuses, traces, lines = await _wf_traces(st, pool, run, r)
+        # a workflow: evidence from every agent step's trace and the platform's tool steps
+        statuses, traces, lines, tools = await _wf_traces(st, pool, run, r)
         if patient and "pending" in statuses:
             return False
-        evidence = "\n\n".join(e for e in (evidence_of(t) for t in traces) if e)
+        evidence = "\n\n".join([e for e in (evidence_of(t) for t in traces) if e] + tools)
         trace_metrics = {
             "tokens": sum(metrics_of({}, t).get("tokens") or 0 for t in traces) or None,
             "tool_calls": sum(metrics_of({}, t).get("tool_calls") or 0 for t in traces) or None,

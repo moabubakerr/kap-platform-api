@@ -169,3 +169,37 @@ def fill(facts: Mapping[str, Any], fetched: Mapping[str, list[Mapping[str, Any]]
         text = "No values in SCEAI's data for the asked range: " + ", ".join(missing)
         out["not_found"] = f"{out['not_found']}; {text}" if out.get("not_found") else text
     return out, "; ".join(notes) + " (from KAP's indicator observations)"
+
+
+# ---------------------------------------------------------------- "latest" means the finest frequency
+_FINER = {"A": ("m", "q"), "Q": ("m",)}
+_CMS_ID = re.compile(r"^(cms\.[0-9a-f]{32})\.([aqm])\.(.+)$", re.IGNORECASE)
+_ANNUAL_WORDS = re.compile(r"\b(year|yearly|annual|annually)\b|سنوي|سنة|عام", re.IGNORECASE)
+
+
+def finer_candidates(ind: Any) -> list[tuple[str, str]]:
+    """(frequency, external id) of the same indicator at finer frequencies, finest first, when the facts answer a
+    "latest" question with an annual or quarterly value (the data agent took Real GDP 2025 for the latest, not Q4 2025)."""
+    if not isinstance(ind, dict) or (ind.get("result") or {}).get("kind") != "latest" or ind.get("series"):
+        return []
+    m = _CMS_ID.match(str(ind.get("external_id") or ""))
+    freq = str(ind.get("frequency") or (m.group(2) if m else "")).upper()
+    if not m or freq not in _FINER:
+        return []
+    return [(f.upper(), f"{m.group(1)}.{f}.{m.group(3)}") for f in _FINER[freq]]
+
+
+def asks_for_annual(question: str) -> bool:
+    return bool(_ANNUAL_WORDS.search(question or ""))
+
+
+def use_latest(ind: dict[str, Any], freq: str, ext: str, observations: list[Mapping[str, Any]]) -> bool:
+    """Replace the indicator's value with the newest reading of the finer series, when it is not older. True if done."""
+    rows, _ = pick(observations, {"last": 1})
+    if not rows:
+        return False
+    current = max((str(v.get("period") or "")[:10] for v in ind.get("values") or [] if isinstance(v, dict)), default="")
+    if str(rows[-1]["period_start"])[:10] < current:
+        return False
+    ind.update(external_id=ext, frequency=freq, values=values_of(rows), result={"kind": "latest", "value": None})
+    return True

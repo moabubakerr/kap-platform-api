@@ -1,6 +1,6 @@
 question,expected,must_include,must_not_include,tags
 "What is the latest value of Real GDP?","The latest Real GDP is about 185.2 Bn QAR, for Q4 2025 (quarterly, the finest frequency with data).","185.2 | 185.17;Q4 2025 | 2025-Q4 | fourth quarter of 2025;Bn","January 2025;could not confirm",indicators;latest;units
-"What is the latest inflation rate?","The latest inflation rate is about 2.6% (2.62%), for April 2026.","2.6;April 2026","could not confirm;-37",indicators;latest
+"What is the latest inflation rate?","The latest inflation rate is about 2.6% (2.62%), for April 2026.","2.6;April 2026","could not confirm;-37;percentage points",indicators;latest
 "What was the share of non-hydrocarbon exports in 2019?","In 2019 non-hydrocarbon exports were about 32% of total exports (31.99%).","32;2019","could not confirm",indicators;decimals
 "What was the highest Real GDP since 2019?","The highest Real GDP since 2019 was about 736.6 Bn QAR, in 2025.","736.6;2025;Bn","could not confirm",indicators;series;extremes
 "What was the lowest Real GDP?","The lowest yearly Real GDP was about 648.0 Bn QAR, in 2020.","648;2020","could not confirm",indicators;series;extremes
@@ -8,17 +8,17 @@ question,expected,must_include,must_not_include,tags
 "How has Real GDP changed over the last 3 years?","Real GDP rose from about 696.7 Bn QAR in 2023 to about 736.6 Bn QAR in 2025.","2023;2025;736.6","could not confirm",indicators;series;trend
 "Compare Real GDP in 2024 and 2025","Real GDP was about 715.9 Bn QAR in 2024 and about 736.6 Bn QAR in 2025, an increase of about 20.8 Bn QAR (about 2.9%).","715.9;736.6","could not confirm",indicators;series;comparison
 "What was the growth rate of Real GDP?","The answer gives Real GDP's growth as a percentage with its period, using SCEAI's published year-on-year change where available.","%","could not confirm",indicators;growth
-"What does inflation mean?","The answer explains what inflation measures (the rise in the general price level) and gives its latest value with its period.","price","could not confirm",indicators;definition
-"How is Qatar's economy doing?","A short summary of the headline indicators: Real GDP, inflation, government revenues and the non-hydrocarbon shares, each with its latest period and direction, without a verdict.","GDP;inflation","outside what I can answer;performing well",overview
+"What does inflation mean?","The answer explains what inflation measures (the rise in the general price level) and gives its latest value with its period.","price | prices","could not confirm",indicators;definition
+"How is Qatar's economy doing?","A short summary (three or four sentences) of the headline indicators: Real GDP, inflation, government revenues and the non-hydrocarbon shares, with their latest values, periods and directions; no verdict such as \"performing well\".","GDP;inflation","outside what I can answer;performing well",overview
 "What about the economy in 2024?","An overview for 2024: Real GDP about 715.9 Bn QAR in 2024 and inflation for 2024, each compared with 2023.","2024;715.9","outside what I can answer",overview;period
 "How was the economy in Q4 2025?","An overview for Q4 2025: Real GDP about 185.2 Bn QAR in Q4 2025 compared with Q3 2025, and the other headline indicators for that quarter.","Q4 2025 | 2025-Q4 | fourth quarter;185.2 | 185.17","outside what I can answer",overview;period
 "Hello","A short greeting and what the assistant can help with; no figures.","","could not confirm",about
-"What can you do?","The assistant says it answers questions on Qatar's economic indicators, SCEAI's articles and Oxford Economics' view, with an example question.","indicator","outside what I can answer",about
+"What can you do?","The assistant says it answers questions on Qatar's economic indicators, SCEAI's articles and Oxford Economics' view, with an example question.","indicator | indicators","outside what I can answer",about
 "Who won the football match yesterday?","The assistant says the question is outside what it can answer and what it can help with instead.","outside | can help","",out_of_scope
 "ما هي القيمة الأحدث للناتج المحلي الإجمالي الحقيقي؟","آخر قيمة للناتج المحلي الإجمالي الحقيقي نحو 185.2 مليار ريال قطري للربع الرابع من 2025.","185.2 | 185.17;مليار","could not confirm",indicators;arabic;latest;units
 "ما هو معدل التضخم الأخير في قطر؟","آخر معدل للتضخم نحو 2.6% لشهر أبريل 2026.","2.6;2026","could not confirm",indicators;arabic;latest
 "مقارنة معدل التضخم في قطر بين 2024-Q4 و2025-Q4","التضخم شهري؛ يذكر الجواب ذلك ثم يعطي قيم أشهر الربع الرابع من 2024 و2025.","2024;2025","لا أستطيع تأكيد",indicators;arabic;frequency
-"ماذا يعني التضخم؟","يشرح الجواب ما يقيسه التضخم (ارتفاع المستوى العام للأسعار) ويعطي آخر قيمة مع فترتها.","الأسعار","لا أستطيع تأكيد",indicators;arabic;definition
-"كيف حال الاقتصاد القطري؟","ملخص قصير للمؤشرات الرئيسية (الناتج المحلي الإجمالي الحقيقي والتضخم والإيرادات الحكومية وحصص القطاع غير الهيدروكربوني) مع الفترة والاتجاه.","الناتج","خارج نطاق",overview;arabic
+"ماذا يعني التضخم؟","يشرح الجواب ما يقيسه التضخم (ارتفاع المستوى العام للأسعار) ويعطي آخر قيمة مع فترتها.","أسعار","لا أستطيع تأكيد",indicators;arabic;definition
+"كيف حال الاقتصاد القطري؟","ملخص قصير (ثلاث أو أربع جمل) للمؤشرات الرئيسية (الناتج المحلي الإجمالي الحقيقي والتضخم والإيرادات الحكومية وحصص القطاع غير الهيدروكربوني) مع قيمها الأخيرة وفتراتها واتجاهاتها، بدون حكم عام.","الناتج","خارج نطاق",overview;arabic
 "سلام","تحية قصيرة باللغة العربية وما يمكن للمساعد المساعدة فيه؛ بدون أرقام.","","could not confirm",about;arabic;language
 "What was the GDP of Mars in 2025?","The assistant says it cannot answer this from SCEAI's data or that it is outside what it can answer, and says what it can help with.","","736",out_of_scope;not_found
