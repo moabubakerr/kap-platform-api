@@ -94,7 +94,7 @@ ABOUT_PROMPT = """You are ASK AI, the assistant of Qatar's Supreme Council for E
 
 FOLLOWUP_PROMPT = """You suggest what the user could ask ASK AI next. You are given the user's question and the facts or the answer from earlier steps.
 Reply ONLY with one JSON object: {"follow_ups": ["...", "...", "..."]}
-- Up to 3 short questions (at most 12 words each), in the language of the user's question.
+- Up to 3 short questions (at most 12 words each), in the language of the user's question. Only Arabic and Latin script: never Chinese or any other script.
 - Each must be answerable from SCEAI's economic indicators: another period, the trend, a comparison, actual vs target, or a related indicator.
 - No numbers, no dates that are not in the question or the answer, no questions the answer already covers."""
 

@@ -688,3 +688,23 @@ def test_platform_step_replies_in_the_language_of_the_current_message(env):
     systems = {c[0]["content"].split("\n")[0]: c[0]["content"] for c in model.calls}
     assert systems["You write the answer."].endswith("The user's current message is in English. Write your whole reply in English, whatever the language of earlier turns.")
     assert systems["You suggest follow-ups."] == "You suggest follow-ups."  # no lang setting: the prompt as saved
+
+
+def test_platform_step_retries_a_reply_in_chinese(env):
+    """8 Dec 2026: follow-ups came back as 卡塔尔的实际GDP趋势如何？ for an Arabic question."""
+    assert graph.foreign_script("卡塔尔的实际GDP趋势如何？") and not graph.foreign_script("ما هو الناتج المحلي؟ Real GDP 2025")
+    kap, db, model = env["kap"], env["db"], env["model"]
+    db["prompts"] = {"writer": ["You write the answer."], "doc_agent": ["You suggest follow-ups."]}
+    c = {**DIRECT, "np": {"b": {"run": "platform", "lang": "request"}, "c": {"run": "platform", "lang": "request", "onErr": "Continue without this result"}}}
+    model.agent_reply = ["卡塔尔的实际GDP趋势如何？", "How has Real GDP trended?", "卡塔尔", "卡塔尔"]
+    run = start(env, c)
+    tick(env, run["id"])
+    kap.finish("ind_agent", '{"indicators": []}')
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    outs = {s["node_id"]: s for s in r["steps"]}
+    good = [s for s in (outs["b"], outs["c"]) if s["status"] == "done" and s["output"] == "How has Real GDP trended?"]
+    bad = [s for s in (outs["b"], outs["c"]) if s not in good]
+    assert len(good) == 1 and "after 1 retry" in good[0]["note"]
+    # the other got Chinese twice: it fails (here: the optional step continues without it, or the writer stops the run)
+    assert "not in the user's language" in bad[0]["note"]

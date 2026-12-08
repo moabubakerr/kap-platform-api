@@ -366,7 +366,8 @@ class Tick:
             await self.fail_step(nid, f"{name} has no saved prompt in the platform's prompt history; save it, or run the step in KAP.")
             return
         n, system = saved
-        if self.p(nid).get("lang") == "request":
+        own_language = self.p(nid).get("lang") == "request"
+        if own_language:
             # decided here, not by the model: earlier turns (e.g. a bilingual template) pulled it into Arabic
             lang = graph.language_of(self.run["input"])
             system = f"{system}\n\nThe user's current message is in {lang}. Write your whole reply in {lang}, whatever the language of earlier turns."
@@ -378,6 +379,9 @@ class Tick:
                     [{"role": "system", "content": system}, {"role": "user", "content": prompt}], graph.int_or(self.p(nid).get("max_tokens"), 1000))
             except Exception as exc:  # the model server failed: try again, then the step fails
                 why = f"the model server failed: {exc}"
+                continue
+            if own_language and graph.foreign_script(text):
+                why = "the reply was not in the user's language (Chinese, Japanese or Korean characters)"
                 continue
             if text.strip():
                 retried = f" after {attempt - 1} retry" if attempt > 1 else ""

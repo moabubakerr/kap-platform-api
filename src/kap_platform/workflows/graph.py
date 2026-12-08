@@ -255,6 +255,14 @@ _ARABIC_LETTER = re.compile(r"[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]")
 _LATIN_LETTER = re.compile(r"[A-Za-z]")
 
 
+_CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]")
+
+
+def foreign_script(text: str) -> bool:
+    """Whether a reply slipped into Chinese, Japanese or Korean (Qwen does, mostly from Arabic)."""
+    return bool(_CJK.search(text or ""))
+
+
 def language_of(text: str) -> str:
     """"Arabic" when the text has more Arabic than Latin letters, else "English"."""
     return "Arabic" if len(_ARABIC_LETTER.findall(text or "")) > len(_LATIN_LETTER.findall(text or "")) else "English"

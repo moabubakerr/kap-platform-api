@@ -176,10 +176,11 @@ class FakeModel:
             return json.dumps({"route": self.route, "reason": self.reason})
         if "You check an answer" in system:
             return json.dumps({"pass": self.check, "reason": self.reason})
-        # an agent step run on the platform: its saved prompt is the system message
-        if isinstance(self.agent_reply, Exception):
-            raise self.agent_reply
-        return self.agent_reply
+        # an agent step run on the platform: its saved prompt is the system message; a list = one reply per call
+        reply = self.agent_reply.pop(0) if isinstance(self.agent_reply, list) else self.agent_reply
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
     async def aclose(self):
         pass
