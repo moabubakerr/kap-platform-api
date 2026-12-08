@@ -63,10 +63,11 @@ def test_oxford_tools_are_never_guessed():
     assert setup.oxford_tools(Api([{"name": "x", "allowed_tools": ["find_indicator"]}])) == ["oxford_economic_analysis", "oxford_economic_data"]
 
 
-def test_articles_are_only_ingested_on_manual_runs():
+def test_articles_are_checked_once_a_day():
+    # KAP refuses sync intervals over 1 day ("less than or equal to 1 day")
     by = {s[0]: s for s in setup.SOURCES}
-    assert by["askai_art_s3"][3] == setup.MANUAL == "P365D"
-    assert setup.connector_body("askai_art_s3", "articles/", "**/*.docx", setup.MANUAL, "http://s3:9000", "a", "b")["settings"]["sync"] == {"interval": "P365D"}
+    assert by["askai_art_s3"][3] == setup.DAILY == "P1D"
+    assert setup.connector_body("askai_art_s3", "articles/", "**/*.docx", setup.DAILY, "http://s3:9000", "a", "b")["settings"]["sync"] == {"interval": "P1D"}
 
 
 @pytest.mark.parametrize("file", ["eval_askai_workflow.csv", "eval_askai_combined.csv"])
