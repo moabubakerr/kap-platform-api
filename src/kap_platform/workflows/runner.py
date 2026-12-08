@@ -183,6 +183,9 @@ class Tick:
         status = job.get("status")
         if status == "succeeded":
             text = answer_text(job.get("result"))
+            if text and self.p(nid).get("lang") == "request" and graph.foreign_script(text):
+                await self.retry_or_fail(nid, "The reply was not in the user's language (another script than Arabic or Latin).")
+                return
             if text:
                 await self.finish_step(nid, text, f"KAP job {str(s.job_id)[:8]} answered")
             else:
@@ -405,7 +408,7 @@ class Tick:
                 why = f"the model server failed: {exc}"
                 continue
             if own_language and graph.foreign_script(text):
-                why = "the reply was not in the user's language (Chinese, Japanese or Korean characters)"
+                why = "the reply was not in the user's language (another script than Arabic or Latin)"
                 continue
             if text.strip():
                 retried = f" after {attempt - 1} retry" if attempt > 1 else ""

@@ -789,3 +789,20 @@ def test_feedback_is_linked_to_the_run(env):
     assert c.post(url, json={"message_id": "no-such", "rating": 4}, headers=AUTH).status_code == 404
     assert c.post(url, json={"rating": 4}, headers=AUTH).status_code == 422
     assert c.post(url, json={"message_id": "m-1", "rating": 6}, headers=AUTH).status_code == 422
+
+
+def test_kap_step_reply_in_another_script_is_retried(env):
+    """8 Dec 2026: Oxford (a KAP agent) greeted "سلام" in Thai. A KAP step with lang = request retries such a reply."""
+    assert graph.foreign_script("สวัสดีค่ะ") and graph.foreign_script("Привет") and not graph.foreign_script("Real GDP · الناتج 2025")
+    kap = env["kap"]
+    c = {**SEQ, "np": {"a": {"lang": "request", "retries": "1"}}}
+    run = start(env, c, input="سلام")
+    tick(env, run["id"])
+    kap.finish("ind_agent", "สวัสดีค่ะ")
+    tick(env, run["id"])
+    a = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "a")
+    assert a["status"] == "running" and a["attempts"] == 2 and "not in the user's language" in a["note"]
+    kap.finish("ind_agent", "وعليكم السلام")
+    tick(env, run["id"])
+    a = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "a")
+    assert a["status"] == "done" and a["output"] == "وعليكم السلام"
