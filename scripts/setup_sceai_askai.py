@@ -140,6 +140,23 @@ COND_OVERVIEW = ("A general question about how Qatar's economy is doing, did or 
                  "(e.g. \"How is Qatar's economy doing?\", \"What about the economy in 2024?\", \"How was the economy in Q4 2025?\"). English or Arabic.")
 COND_OTHER = "Anything else: forecasts, other countries' data, unrelated topics."
 
+# The router's examples (question => path), English and Arabic: the cases it routed wrongly on 8 Dec 2026 among them
+# (the latest inflation rate sent out of scope, "how is the economy doing" sent to the articles). No figures: it routes only.
+ROUTER_EXAMPLES = [
+    ("Hello", "about"), ("What can you do?", "about"), ("مرحبا، ماذا يمكنك أن تفعل؟", "about"),
+    ("What is Qatar's latest inflation rate?", "data"), ("ما هو معدل التضخم الأخير في قطر؟", "data"),
+    ("Compare Real GDP in 2024 and 2025", "data"), ("What does inflation mean?", "data"), ("Show the Real GDP trend over time", "data"),
+    ("How is Qatar's economy doing?", "overview"), ("What about the economy in 2024?", "overview"), ("كيف حال الاقتصاد القطري؟", "overview"),
+    ("Why did inflation fall?", "articles"), ("What has SCEAI written about tourism?", "articles"), ("ما هي أسباب ارتفاع التضخم؟", "articles"),
+    ("Who won the football match yesterday?", "other"), ("What is the weather in Doha?", "other"),
+]
+
+
+def router_np(ids: dict) -> dict:
+    """The router: decided by the model, the follow-up rewritten as a standalone question first, with examples."""
+    examples = "\n".join(f"{q} => {ids[kind]}" for q, kind in ROUTER_EXAMPLES if kind in ids)
+    return {"by": "Model", "def": "Out of scope", "rewrite": "true", "examples": examples}
+
 
 # ------------------------------------------------------------------ HTTP
 class ApiError(Exception):
@@ -657,7 +674,7 @@ def wf_main() -> dict:
              ["a1", "f2", "fallback", "step fails", ""], ["a2", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
              ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""], ["a4", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""]]
-    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a4": PLATFORM_NP,
+    np_ = {"r1": router_np({"about": "a1", "articles": "a2", "data": "a3", "overview": "o1", "other": "f1"}), "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a4": PLATFORM_NP,
            # suggestions are optional: a failed follow-up step must not lose the answer
            "a5": {**PLATFORM_NP, "onErr": "Continue without this result"},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
@@ -692,7 +709,7 @@ def wf_combined() -> dict:
              ["a1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""],
              ["a3", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""], ["a4", "f2", "fallback", "step fails", ""], ["a5", "f2", "fallback", "step fails", ""]]
-    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a3": PLATFORM_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
+    np_ = {"r1": router_np({"about": "a5", "articles": "a4", "data": "a1", "overview": "o1", "other": "f3"}), "a1": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a3": PLATFORM_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
            # Oxford down (its MCP server: ConnectError, McpError; 8 Dec 2026): say so in the Oxford half instead of dropping it
            "ox": {**AGENT_NP, "lang": "request"}, "f4": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},

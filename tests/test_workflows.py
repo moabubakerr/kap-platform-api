@@ -821,3 +821,26 @@ def test_economy_overview_step_needs_no_kap_job(env):
     assert o["status"] == "done" and o["note"].startswith("1 of 2 headline indicators, latest; none for Inflation")
     assert kap.observation_calls == [(kap.collections["askai_indicators"], GDP.replace(".a.", ".m.")), (kap.collections["askai_indicators"], GDP.replace(".a.", ".q."))]
     assert '"change": "5.2"' in kap.open_jobs("writer")[0]["user_prompt"] and len(kap.jobs) == 1  # only the writer: a KAP job in this test graph
+
+
+# ---------------------------------------------------------------- the router: follow-ups rewritten, examples
+def test_router_rewrites_a_follow_up_and_shows_examples(env):
+    kap, model = env["kap"], env["model"]
+    model.route, model.rewrite_to = 1, "How was Qatar's economy in 2024?"
+    c = {**ROUTED, "np": {"r": {"by": "Model", "rewrite": "true", "examples": "What is inflation? => ind\nWhy? => doc\nBad line\nX => nowhere"}}}
+    assert runner.decide.examples_of(c["np"]["r"]["examples"], graph.route_options(c, "r")) == [("What is inflation?", 1), ("Why?", 2)]
+    run = start(env, c, input="what about 2024", context="User: How is Qatar's economy doing?\nAssistant: Real GDP …", trigger="app")
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    note = next(s["note"] for s in r["steps"] if s["node_id"] == "r")
+    assert r["question"] == "How was Qatar's economy in 2024?" and note.endswith('Read as: "How was Qatar\'s economy in 2024?".')
+    route_call = next(m for m in model.calls if "You route a request" in m[0]["content"])[1]["content"]
+    assert "Current message (answer this one):\nHow was Qatar's economy in 2024?" in route_call
+    assert "EXAMPLES (question → path):\n- What is inflation? → 1\n- Why? → 2" in route_call
+    assert "How was Qatar's economy in 2024?" in kap.open_jobs("ind_agent")[0]["user_prompt"]  # every later step reads it
+
+    # no conversation so far: nothing to rewrite, no model call for it
+    model.calls.clear()
+    run = start(env, c, input="What was inflation in March 2026?")
+    tick(env, run["id"])
+    assert get(env, run["id"])["question"] is None and not any("You rewrite" in m[0]["content"] for m in model.calls)

@@ -17,11 +17,11 @@ from ..traces.build import Trace, build_trace
 from .graph import Step
 
 ACTIVE = ("queued", "running", "waiting")
-RUN_FIELDS = ("status", "answer", "error", "fallback_used", "agent_jobs", "polls", "started_at", "finished_at")
+RUN_FIELDS = ("status", "answer", "error", "fallback_used", "agent_jobs", "polls", "started_at", "finished_at", "question")
 STEP_FIELDS = ("status", "seq", "input", "output", "note", "chosen", "job_id", "attempts", "started_at", "finished_at")
 
 _RUN_SELECT = """
-select id::text, tenant_id::text, workflow_id, workflow_name, version, trigger, input, context, meta, cfg, agents, status, answer, error,
+select id::text, tenant_id::text, workflow_id, workflow_name, version, trigger, input, question, context, meta, cfg, agents, status, answer, error,
        fallback_used, agent_jobs, polls, created_by, created_at, started_at, finished_at
   from wf_run
 """

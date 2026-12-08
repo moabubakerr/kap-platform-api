@@ -26,9 +26,37 @@ def _json(text: str) -> dict[str, Any]:
     return data
 
 
-async def route_by_model(model: Any, request: str, options: list[tuple[str, str]]) -> tuple[str, str]:
-    """(target node id, reason). Options: (target, condition)."""
+async def rewrite_question(model: Any, context: str, message: str) -> str:
+    """The current message as one standalone question, with what it refers to in the conversation filled in
+    ("what about 2024?" after an economy overview → "How was Qatar's economy in 2024?"). Same language."""
+    messages = [
+        {"role": "system", "content": "You rewrite the user's current message as one standalone question that can be understood without the "
+                                      "conversation: fill in what it refers to (the indicator, the period, the topic) from the earlier turns. "
+                                      "Keep the user's language and wording otherwise; add no facts, figures or periods the user did not mean. "
+                                      "If the message is already standalone, or is a greeting or thanks, return it unchanged. "
+                                      "Reply with the question only."},
+        {"role": "user", "content": f"CONVERSATION SO FAR:\n{context}\n\nCURRENT MESSAGE:\n{message}"},
+    ]
+    text = (await model.complete(messages, 120)).strip().strip('"').strip()
+    return text.splitlines()[0].strip() if text else message
+
+
+def examples_of(setting: Any, options: list[tuple[str, str]]) -> list[tuple[str, int]]:
+    """Router examples: lines "question => target node id" → (question, path number); unknown targets dropped."""
+    index = {target: i + 1 for i, (target, _) in enumerate(options)}
+    out = []
+    for line in str(setting or "").splitlines():
+        q, sep, target = line.rpartition("=>")
+        if sep and q.strip() and target.strip() in index:
+            out.append((q.strip(), index[target.strip()]))
+    return out
+
+
+async def route_by_model(model: Any, request: str, options: list[tuple[str, str]], examples: list[tuple[str, int]] | None = None) -> tuple[str, str]:
+    """(target node id, reason). Options: (target, condition); examples: (question, path number)."""
     listing = "\n".join(f"{i + 1}. {cond}" for i, (_, cond) in enumerate(options))
+    if examples:
+        listing += "\n\nEXAMPLES (question → path):\n" + "\n".join(f"- {q} → {n}" for q, n in examples)
     # the reason comes first: written before the number, it makes the model weigh the paths (with
     # {"route", "reason": "short"} it copied "short" and picked a path without reading the request)
     messages = [

@@ -90,7 +90,7 @@ def step_out(s: graph.Step) -> dict[str, Any]:
 
 
 def run_out(r: dict[str, Any], steps: dict[str, graph.Step] | None = None) -> dict[str, Any]:
-    out = {k: r.get(k) for k in ("id", "workflow_id", "workflow_name", "version", "trigger", "input", "status", "answer", "error", "fallback_used", "agent_jobs", "created_by", "created_at", "started_at", "finished_at")}
+    out = {k: r.get(k) for k in ("id", "workflow_id", "workflow_name", "version", "trigger", "input", "question", "status", "answer", "error", "fallback_used", "agent_jobs", "created_by", "created_at", "started_at", "finished_at")}
     out["meta"] = r.get("meta") or {}
     if "path" in r:  # list: [node id, status, seq] per step, in run order
         out["path"] = r.get("path") or []

@@ -188,3 +188,12 @@ def test_composer_prompt_has_no_example_figures():
     GDP growth; the numeric check failed it. Its prompt describes the rules without concrete figures or years."""
     import re
     assert not re.findall(r"\d+\.\d+|\b(19|20)\d\d\b", setup.COMPOSER_PROMPT)
+
+
+@pytest.mark.parametrize("build", [setup.wf_main, setup.wf_combined])
+def test_router_examples_point_at_its_paths(build):
+    from kap_platform.workflows import decide
+    cfg = build()["cfg"]
+    r1 = cfg["np"]["r1"]
+    options = graph.route_options(cfg, "r1")
+    assert r1["rewrite"] == "true" and len(decide.examples_of(r1["examples"], options)) == len(setup.ROUTER_EXAMPLES)

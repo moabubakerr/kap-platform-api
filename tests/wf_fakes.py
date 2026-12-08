@@ -44,7 +44,7 @@ class MemoryWfStore:
     async def create_run(self, tenant_id, fields, steps):
         rid = str(uuid.uuid4())
         self.db["runs"][rid] = {"id": rid, "tenant_id": tenant_id, "workflow_id": fields["workflow_id"], "workflow_name": fields.get("workflow_name"), "version": fields["version"],
-                                "trigger": fields.get("trigger") or "test", "input": fields["input"], "context": fields.get("context"), "meta": dict(fields.get("meta") or {}),
+                                "trigger": fields.get("trigger") or "test", "input": fields["input"], "question": None, "context": fields.get("context"), "meta": dict(fields.get("meta") or {}),
                                 "cfg": copy.deepcopy(fields["cfg"]), "agents": dict(fields.get("agents") or {}),
                                 "status": "queued", "answer": None, "error": None, "fallback_used": False, "agent_jobs": 0, "polls": 0, "created_by": fields.get("created_by"),
                                 "created_at": now(), "started_at": None, "finished_at": None}
@@ -199,6 +199,7 @@ class FakeModel:
     def __init__(self, route: int = 1, check: bool = True, reason: str = "ok"):
         self.route, self.check, self.reason = route, check, reason
         self.agent_reply: Any = "Written by the model."
+        self.rewrite_to: str | None = None
         self.calls: list[list[dict[str, str]]] = []
 
     async def complete(self, messages, max_tokens=400):
@@ -206,6 +207,8 @@ class FakeModel:
         system = messages[0]["content"]
         if "You route a request" in system:
             return json.dumps({"route": self.route, "reason": self.reason})
+        if "You rewrite the user's current message" in system:  # the router's standalone question
+            return self.rewrite_to or messages[1]["content"].split("CURRENT MESSAGE:\n", 1)[-1]
         if "You check an answer" in system:
             return json.dumps({"pass": self.check, "reason": self.reason})
         # an agent step run on the platform: its saved prompt is the system message; a list = one reply per call

@@ -16,7 +16,9 @@ Step settings from the designer that are honoured:
                       job and no wait in KAP's queue — only for agents without tools; max_tokens (default 1000);
                       lang = "request": reply in the current message's language (Arabic or English, from its letters)
   aggregator          merge (Merge all results → the aggregator agent combines | First successful result), wait
-  router              by (Rule-based conditions → words of the conditions | an agent's name → the model decides), def
+  router              by (Rule-based conditions → words of the conditions | an agent's name → the model decides), def,
+                      rewrite (with a conversation so far: the message becomes a standalone question for every later
+                      step), examples (lines "question => target node id", shown to the model)
   validator           check, onFail (Use the fallback | Stop and return an explanation), rewrite (times a failed answer
                       goes back, with the reason, to the platform agent step that wrote it; default 0)
   tool (indicator_series)  collection (KAP collection name, default askai_indicators), max (newest values kept)
@@ -275,11 +277,12 @@ class Tick:
         n = self.nodes[nid]
         p = self.p(nid)
         ins = graph.inputs_of(self.cfg, self.steps, nid)
-        # the request with the conversation so far (an application's run); the bare message for rule-based routing
-        request = graph.with_context(self.run["input"], self.run.get("context"))
+        # the request with the conversation so far (an application's run); the bare message for rule-based routing.
+        # The question is the message as the router rewrote it to stand alone, when it did
+        request = graph.with_context(self.question, self.run.get("context"))
         if n[1] in ("agent", "aggregate"):
             # a router hands on the request itself: it is already the prompt's first line
-            ins = [x for x in ins if not (self.steps[x[0]].kind == "router" and x[2] in (self.run["input"], request))]
+            ins = [x for x in ins if not (self.steps[x[0]].kind == "router" and x[2] in (self.run["input"], self.question, request))]
         if s.seq is None:
             await self.set_step(nid, seq=self.next_seq(), started_at=_now())
         kind = n[1]
@@ -321,16 +324,39 @@ class Tick:
         else:
             await self.fail_step(nid, f"Unknown step type {kind}.", "Stop the workflow")
 
+    @property
+    def question(self) -> str:
+        """The current message, or the standalone question the router rewrote it into."""
+        return self.run.get("question") or self.run["input"]
+
+    async def rewrite(self) -> str:
+        """Router setting rewrite: with a conversation so far, the message becomes a standalone question for
+        every later step ("what about 2024?" → "How was Qatar's economy in 2024?"). A failure keeps the message."""
+        if not (self.run.get("context") or "").strip():
+            return ""
+        try:
+            q = await decide.rewrite_question(await self.model(), self.run["context"], self.run["input"])
+        except Exception as exc:
+            log.warning("could not rewrite the question of run %s: %s", self.run["id"], exc)
+            return ""
+        if not q or q == self.run["input"]:
+            return ""
+        self.run["question"] = self.run_fields["question"] = q[:2000]
+        return f" Read as: \"{self.run['question']}\"."
+
     async def route(self, nid: str, request: str, ins: list[tuple[str, str, str]]) -> None:
         p = self.p(nid)
         options = graph.route_options(self.cfg, nid)
         by = p.get("by") or "Rule-based conditions"
+        read_as = await self.rewrite() if p.get("rewrite") in ("true", "yes", "1", True) else ""
+        if read_as:
+            request = graph.with_context(self.question, self.run.get("context"))
         passthrough = graph.combine(ins, self.entry_id) or request
         if by == "Rule-based conditions":
-            target, why = graph.route_by_rule(self.cfg, nid, self.run["input"])
+            target, why = graph.route_by_rule(self.cfg, nid, self.question)
         else:
             try:
-                target, why = await decide.route_by_model(await self.model(), request, options)
+                target, why = await decide.route_by_model(await self.model(), request, options, decide.examples_of(p.get("examples"), options))
                 why = f"Decided by the model: {why}" if why else "Decided by the model"
             except Exception as exc:
                 target = graph.default_route(self.cfg, nid)
@@ -339,7 +365,7 @@ class Tick:
             await self.fail_step(nid, "The router has no path to take.")
             return
         label = graph.label_of(self.nodes[target]) if target in self.nodes else target
-        await self.finish_step(nid, passthrough, f"Routed to {label}. {why}", chosen=[target])
+        await self.finish_step(nid, passthrough, f"Routed to {label}. {why}{read_as}", chosen=[target])
 
     async def validate(self, nid: str, request: str, ins: list[tuple[str, str, str]]) -> None:
         p = self.p(nid)
@@ -449,7 +475,7 @@ class Tick:
         change, from the catalogue and KAP's observations. No KAP job, no model call."""
         p = self.p(nid)
         names = overview.names_of(p.get("names"))
-        period = overview.period_of(self.run["input"])  # "the economy in 2024": that year; none named: the latest
+        period = overview.period_of(self.question)  # "the economy in 2024": that year; none named: the latest
         source = p.get("source") or "scai_indicators"
         try:
             rows = await self.st.catalogue_by_names(self.tid, source, self.settings.secret_key, names)
