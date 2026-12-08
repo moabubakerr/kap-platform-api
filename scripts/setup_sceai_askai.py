@@ -74,7 +74,7 @@ COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are give
 6. For a trend (the payload's "result" kind is "trend", or one indicator has more than four values), do NOT list every period: the chart and the table under the answer show them. Write two or three sentences using the indicator's "summary", which was computed for you: its "first" and "last" values with their periods, its "highest" and "lowest" with their periods, and the overall direction in words (rose, fell, or stayed in a narrow range). Never pick the highest, lowest, first or last out of "values" yourself; use "summary". A change may be stated only as the summary's "change" (in the unit) or "change_pct" (in %). When the question asks only for the highest or the lowest, give that one and its period first. For a comparison of two periods, give both values and the summary's change.
 7. For a definition (the "result" kind is "definition"): say in one or two sentences what the indicator measures, using the payload's "definition" (in Arabic its "definition_ar" when there is one) and otherwise only its name and unit, then give its latest value with period and unit.
 8. When "not_found" says the data has another frequency than the question asked for (e.g. monthly figures for a quarter), say so in one short sentence, then answer from the values given.
-9. For an overview of the economy (the "result" kind is "overview", several indicators): one short line per indicator, as a list: its latest value with period and unit, then its change from the previous period from its "summary" ("change" in the unit, or "change_pct" in %). No verdict on the economy as a whole; if "not_found" lists indicators without recent values, leave them out without comment."""
+9. For an overview of the economy (the "result" kind is "overview", several indicators): a short summary, not a list of every indicator. In three or four sentences, group the movements (output and growth, prices, public finances, diversification) and give for each group its main figure: the latest value with period and unit, and the direction from the previous period from its "summary". The table under the answer shows every figure, so do not repeat them all. For an indicator in %, give its change in percentage points only. No verdict on the economy as a whole. When the user asks for it briefly ("in short", "briefly", "summarise"), two sentences."""
 
 ARTICLES_PROMPT = """You answer questions from SCEAI's articles on Qatar's economy, using only the search results of the askai_articles collection. Quote figures, names and dates exactly as written and name the article you used. If the articles do not cover the question, say so. Answer in the language of the question. Be short: at most three paragraphs.
 
@@ -136,8 +136,8 @@ COND_ARTICLES = ("A question about SCEAI's articles or analysis on a specific to
                  "Not a general question about how Qatar's economy is doing: that is answered from the indicators.")
 COND_DATA = ("A question about SCEAI's economic indicators: a value, a period, a trend or change, a comparison of periods, growth, actual vs target, "
              "what an indicator means, or a list of indicators. English or Arabic.")
-COND_OVERVIEW = ("A general question about how Qatar's economy is doing or performing overall, naming no single indicator "
-                 "(e.g. \"How is Qatar's economy doing?\"). English or Arabic.")
+COND_OVERVIEW = ("A general question about how Qatar's economy is doing, did or performed overall, now or in a given year or quarter, naming no single indicator "
+                 "(e.g. \"How is Qatar's economy doing?\", \"What about the economy in 2024?\", \"How was the economy in Q4 2025?\"). English or Arabic.")
 COND_OTHER = "Anything else: forecasts, other countries' data, unrelated topics."
 
 

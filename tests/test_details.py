@@ -45,7 +45,35 @@ def test_economy_overview_reads_the_headline_indicators():
     obs = [{"period_start": "2025-07-01", "value": "180.0"}, {"period_start": "2025-10-01", "value": "185.17", "source": "NPC"}, {"period_start": "2025-04-01", "value": "179.5"}]
     facts, note = overview.build(["Real GDP", "Inflation", "Trade Balance"], best, {"Real GDP": ("q", "cms.x.q.overall", obs)})
     g = facts["indicators"][0]
-    assert g["unit"] == "Bn QAR" and g["frequency"] == "Q" and [v["period"] for v in g["values"]] == ["2025-07-01", "2025-10-01"]
-    assert g["summary"]["change"] == "5.17" and g["summary"]["change_pct"] == "2.87" and g["source"] == "NPC" and g["result"]["kind"] == "overview"
-    assert facts["not_found"] == "No recent values in SCEAI's data for: Inflation, Trade Balance"
+    assert g["unit"] == "Bn QAR" and g["frequency"] == "Q" and [(v["period"], v["value"]) for v in g["values"]] == [("2025-07-01", "180.0"), ("2025-10-01", "185.2")]
+    # rounded in code to the catalogue's decimals (bn0.0), so the text and the cards agree
+    assert g["summary"]["change"] == "5.2" and g["summary"]["last"]["value"] == "185.2" and g["summary"]["change_pct"] == "2.87"
+    assert g["source"] == "NPC" and g["result"]["kind"] == "overview"
+    assert "not_found" not in facts  # left out of the answer; the note names them
     assert note.startswith("1 of 3 headline indicators")
+
+
+def test_a_rate_has_no_percentage_change():
+    """"Inflation 4.17% -> 2.6%, -1.55 points (-37.25%)": a % change of a % misleads; only the points remain."""
+    from kap_platform.workflows import overview
+    cpi = {"name_en": "Inflation", "published_detail_id": "e4293295-fb43-46b0-7ac5-08dec461c23d", "unit_en": "%", "format": "0.0", "is_published": True}
+    obs = [{"period_start": "2026-03-01", "value": "4.17"}, {"period_start": "2026-04-01", "value": "2.6162"}]
+    facts, _ = overview.build(["Inflation"], {"Inflation": cpi}, {"Inflation": ("m", "cms.x.m.overall", obs)})
+    s = facts["indicators"][0]["summary"]
+    assert "change_pct" not in s and s["change"] == "-1.6" and s["last"]["value"] == "2.6"
+
+
+def test_overview_for_a_given_year_or_quarter():
+    """"What about the economy in 2024?" answered with the latest two readings; the overview takes the asked period."""
+    from kap_platform.workflows import overview
+    assert overview.period_of("what abou eceomny in 2024") == (2024, None)
+    assert overview.period_of("How was the economy in Q4 2025?") == (2025, 4) and overview.period_of("الاقتصاد في 2024-Q2") == (2024, 2)
+    assert overview.period_of("الاقتصاد في ٢٠٢٤") == (2024, None) and overview.period_of("How is the economy doing?") is None
+    assert overview.frequencies_for(None) == ("m", "q", "a") and overview.frequencies_for((2024, None))[0] == "a" and overview.frequencies_for((2025, 4))[0] == "q"
+    years = [{"period_start": f"{y}-01-01", "value": v} for y, v in ((2023, "696.7"), (2024, "715.9"), (2025, "736.6"))]
+    assert [o["value"] for o in overview.select(years, "a", (2024, None))] == ["696.7", "715.9"]  # the year and the one before
+    assert overview.select(years, "a", (2019, None)) == []
+    quarters = [{"period_start": f"2025-{m:02d}-01", "value": str(m)} for m in (1, 4, 7, 10)]
+    assert [o["period_start"] for o in overview.select(quarters, "q", (2025, 4))] == ["2025-07-01", "2025-10-01"]
+    assert [o["period_start"] for o in overview.select(quarters, "q", (2025, None))] == ["2025-07-01", "2025-10-01"]  # the year's last reading
+    assert [o["period_start"] for o in overview.select(quarters, "q", None)] == ["2025-07-01", "2025-10-01"]

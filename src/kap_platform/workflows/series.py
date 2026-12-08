@@ -156,6 +156,8 @@ def fill(facts: Mapping[str, Any], fetched: Mapping[str, list[Mapping[str, Any]]
         ind["values"] = values_of(rows)
         summary = summary_of(rows)
         if summary:
+            if str(ind.get("unit") or "").strip() == "%":  # a rate changes by points; a % change of a % misleads
+                summary.pop("change_pct", None)
             ind["summary"] = summary
         result = ind.get("result") if isinstance(ind.get("result"), dict) else {}
         ind["result"] = {**result, "kind": result.get("kind") or "trend", "value": result.get("value")}

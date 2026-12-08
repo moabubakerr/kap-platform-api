@@ -449,6 +449,7 @@ class Tick:
         change, from the catalogue and KAP's observations. No KAP job, no model call."""
         p = self.p(nid)
         names = overview.names_of(p.get("names"))
+        period = overview.period_of(self.run["input"])  # "the economy in 2024": that year; none named: the latest
         source = p.get("source") or "scai_indicators"
         try:
             rows = await self.st.catalogue_by_names(self.tid, source, self.settings.secret_key, names)
@@ -464,15 +465,15 @@ class Tick:
             found = {}
             if cid:
                 for name, row in best.items():
-                    for freq, ext in overview.candidates(row):
+                    for freq, ext in overview.candidates(row, overview.frequencies_for(period)):
                         obs = await self.kap.indicator_observations(self.tid, cid, ext)
-                        if obs:
+                        if obs and overview.select(obs, freq, period):  # data for the asked period
                             found[name] = (freq, ext, obs)
                             break
         except KapError as exc:
             await self.fail_step(nid, f"KAP did not return the series: {exc}")
             return
-        facts, note = overview.build(names, best, found)
+        facts, note = overview.build(names, best, found, period)
         if not facts["indicators"]:
             await self.fail_step(nid, note)
             return

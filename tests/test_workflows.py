@@ -818,6 +818,6 @@ def test_economy_overview_step_needs_no_kap_job(env):
     run = start(env, c, input="How is Qatar's economy doing?")
     tick(env, run["id"])
     o = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "o")
-    assert o["status"] == "done" and o["note"].startswith("1 of 2 headline indicators; none for Inflation")
+    assert o["status"] == "done" and o["note"].startswith("1 of 2 headline indicators, latest; none for Inflation")
     assert kap.observation_calls == [(kap.collections["askai_indicators"], GDP.replace(".a.", ".m.")), (kap.collections["askai_indicators"], GDP.replace(".a.", ".q."))]
-    assert '"change": "5.17"' in kap.open_jobs("writer")[0]["user_prompt"] and len(kap.jobs) == 1  # only the writer: a KAP job in this test graph
+    assert '"change": "5.2"' in kap.open_jobs("writer")[0]["user_prompt"] and len(kap.jobs) == 1  # only the writer: a KAP job in this test graph
