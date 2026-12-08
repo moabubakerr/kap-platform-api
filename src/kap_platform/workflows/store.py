@@ -95,14 +95,17 @@ class WfStore:
 
     async def list_runs(
         self, tenant_id: str, workflow_id: str | None, limit: int, offset: int, trigger: str | None = None, session_id: str | None = None,
+        job_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         rows = await self.pool.fetch(
             "select count(*) over () as total, "
             "(select jsonb_agg(jsonb_build_array(s.node_id, s.status, s.seq) order by s.seq nulls last, s.node_id) from wf_step s where s.run_id = wf_run.id) as path, "
             + _RUN_SELECT.strip().removeprefix("select ")
             + " where tenant_id = $1 and ($2::text is null or workflow_id = $2) and ($5::text is null or trigger = $5)"
-            " and ($6::text is null or meta->>'session_id' = $6) order by created_at desc limit $3 offset $4",
-            tenant_id, workflow_id, limit, offset, trigger, session_id,
+            " and ($6::text is null or meta->>'session_id' = $6)"
+            " and ($7::uuid is null or exists (select 1 from wf_step j where j.run_id = wf_run.id and j.job_id = $7::uuid))"
+            " order by created_at desc limit $3 offset $4",
+            tenant_id, workflow_id, limit, offset, trigger, session_id, job_id,
         )
         total = rows[0]["total"] if rows else 0
         return [{k: v for k, v in dict(r).items() if k != "total"} for r in rows], total

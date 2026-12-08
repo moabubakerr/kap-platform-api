@@ -388,6 +388,10 @@ def test_duration_limit_and_cancel(env):
     r = env["c"].post(f"{BASE}/workflow-runs/{run['id']}/cancel", headers=AUTH).json()
     assert r["status"] == "cancelled" and st(r)["a"] == "skipped"
     assert env["kap"].jobs[job]["status"] == "cancelled"  # its KAP job is stopped too, not left in KAP's queue
+    # a KAP job leads back to its workflow run (Monitoring links a job to its run)
+    found = env["c"].get(f"{BASE}/workflow-runs", params={"job_id": job}, headers=AUTH).json()
+    assert [x["id"] for x in found["items"]] == [run["id"]]
+    assert env["c"].get(f"{BASE}/workflow-runs", params={"job_id": "not-a-job"}, headers=AUTH).json()["items"] == []
     assert tick(env, run["id"]) == {"skipped": "run is not active"}
 
 

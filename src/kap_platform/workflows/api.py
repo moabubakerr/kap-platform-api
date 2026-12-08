@@ -2,7 +2,8 @@
 
   GET                 /api/t/{tid}/workflows
   GET/PUT/DELETE      /api/t/{tid}/workflows/{id}                   the console's workflow document
-  GET/POST            /api/t/{tid}/workflow-runs                    ?workflow_id=&trigger=&session_id= ; POST starts a run
+  GET/POST            /api/t/{tid}/workflow-runs                    ?workflow_id=&trigger=&session_id=&job_id= ; POST starts a run
+                                                                    (job_id: the run one of whose steps is that KAP job)
                                                                     (an application sends trigger "app", context and meta)
   GET                 /api/t/{tid}/workflow-runs/{id}               with one entry per step and the outcome (graph.outcome);
                                                                     ?include=data adds outcome.data: the agents' tool results (run_data)
@@ -180,9 +181,15 @@ def register(app: FastAPI, settings: Settings, require_key: Callable, err: Calla
     @router.get("/workflow-runs")
     async def list_runs(
         workflow_id: str | None = None, trigger: str | None = Query(None, max_length=20), session_id: str | None = Query(None, max_length=200),
+        job_id: str | None = Query(None, max_length=40),
         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), tid: str = Depends(tenant), st: Any = Depends(store),
     ) -> dict[str, Any]:
-        items, total = await st.list_runs(tid, workflow_id, limit, offset, trigger, session_id)
+        if job_id is not None:  # the run one of whose steps is this KAP job
+            try:
+                job_id = str(uuid.UUID(job_id))
+            except ValueError:
+                return _page([], 0, limit, offset)
+        items, total = await st.list_runs(tid, workflow_id, limit, offset, trigger, session_id, job_id)
         return _page([run_out(r) for r in items], total, limit, offset)
 
     @router.post("/workflow-runs", status_code=201)

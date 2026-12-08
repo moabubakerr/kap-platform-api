@@ -55,9 +55,10 @@ class MemoryWfStore:
         r = self.db["runs"].get(run_id)
         return copy.deepcopy(r) if r and (tenant_id is None or r["tenant_id"] == tenant_id) else None
 
-    async def list_runs(self, tenant_id, workflow_id, limit, offset, trigger=None, session_id=None):
+    async def list_runs(self, tenant_id, workflow_id, limit, offset, trigger=None, session_id=None, job_id=None):
         rs = sorted((r for r in self.db["runs"].values() if r["tenant_id"] == tenant_id and (workflow_id is None or r["workflow_id"] == workflow_id)
-                     and (trigger is None or r["trigger"] == trigger) and (session_id is None or (r.get("meta") or {}).get("session_id") == session_id)),
+                     and (trigger is None or r["trigger"] == trigger) and (session_id is None or (r.get("meta") or {}).get("session_id") == session_id)
+                     and (job_id is None or any(s.job_id == job_id for s in self.db["steps"][r["id"]].values()))),
                     key=lambda r: r["created_at"], reverse=True)
         out = []
         for r in rs[offset:offset + limit]:
