@@ -85,8 +85,8 @@ PROVIDERS = [{"id": "p1", "name": "agent_default", "model_type": "chat", "base_u
 def test_use_gateway_changes_only_agent_defaults_base_url():
     api = RecordingApi(PROVIDERS)
     assert setup.check_models(api, setup.DEFAULT_GATEWAY)
-    assert api.calls == [("PATCH", "model-providers/p1", {"settings": {"base_url": "http://platform-gateway:8090/t/t-1/p/agent_default/v1"}}),
-                         ("POST", "model-providers/p1/check", None)]
+    # KAP's provider check wrongly says "unreachable" for the gateway, so it is not called
+    assert api.calls == [("PATCH", "model-providers/p1", {"settings": {"base_url": "http://platform-gateway:8090/t/t-1/p/agent_default/v1"}})]
 
 
 def test_without_use_gateway_nothing_changes():

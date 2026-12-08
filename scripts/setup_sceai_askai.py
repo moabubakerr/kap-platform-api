@@ -260,13 +260,9 @@ def use_gateway(api: Api, m: dict, gateway: str) -> bool:
         return False
     ok(f"agent_default now goes through platform-gateway: {new}")
     print(f"        (it was {old}; to undo, set that base URL again in the console's Model providers)")
-    if api.dry:
-        return True
-    try:
-        r = api.kap("POST", f"model-providers/{m['id']}/check")
-        (ok if r.get("status") == "ok" else warn)(f"agent_default check through the gateway: {r.get('status')} {r.get('reason_code') or ''}")
-    except ApiError as e:
-        warn(f"agent_default check through the gateway failed: {e} (is platform-gateway up, and reachable from KAP as {gateway}?)")
+    # KAP's own provider check reports "unreachable" for the gateway even when jobs go through it fine
+    # (seen on the stand for sandbox and SCEAI), so it is not run here: the test run in the background
+    # part is the real check. If agents fail, set the old base URL back.
     return True
 
 
