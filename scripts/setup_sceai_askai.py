@@ -848,13 +848,17 @@ def cases_from_csv(path: pathlib.Path) -> list[dict]:
                  "tags": split(r.get("tags"))[:10]} for r in csv.DictReader(f) if (r.get("question") or "").strip()]
 
 
-def evaluate(api: Api, versions: dict[str, str], wait_min: float, gate: float) -> None:
+def evaluate(api: Api, versions: dict[str, str], wait_min: float, gate: float, only: list[str] | None = None) -> None:
     step("9. Evaluation")
     sets = (("Ask AI · questions", "eval_askai_workflow.csv", "askai_workflow"),
+            # the cases fixed on 8 Dec 2026 (latest frequency, series, comparisons, overview, units, Arabic, language)
+            ("Ask AI · regression", "eval_askai_regression.csv", "askai_workflow"),
             ("Ask AI · SCEAI and Oxford", "eval_askai_combined.csv", "askai_combined"))
     have = {s.get("name"): s for s in (api.plat("GET", "eval-sets").get("items") or [])}
     runs = []
     for name, file, wf in sets:
+        if only and wf not in only:  # --eval-workflow: only these workflows' test sets
+            continue
         path = HERE / "samples" / "askai_poc" / file
         if wf not in versions:
             warn(f"{name}: workflow {wf} missing, skipped")
@@ -924,7 +928,7 @@ def finish(api: Api, a: argparse.Namespace) -> None:
     if "askai_workflow" in versions:
         smoke_test(api, versions["askai_workflow"])
     if not a.skip_eval:
-        evaluate(api, versions, a.eval_wait, a.gate)
+        evaluate(api, versions, a.eval_wait, a.gate, a.eval_workflow)
     print(f"\n{dt.datetime.now():%Y-%m-%d %H:%M:%S} · done")
 
 
@@ -942,6 +946,8 @@ def main() -> int:
     ap.add_argument("--eval-wait", type=float, default=60, help="minutes to wait for evaluation runs (0 = start them and exit)")
     ap.add_argument("--gate", type=float, default=0.8, help="pass rate reported as the publish gate (default 0.8)")
     ap.add_argument("--skip-eval", action="store_true")
+    ap.add_argument("--eval-workflow", action="append", metavar="WORKFLOW_ID",
+                    help="evaluate only this workflow's test sets (repeatable), e.g. --eval-workflow askai_workflow")
     ap.add_argument("--ingest", action="store_true", help="start an ingestion run for existing collections too (by default only new ones get a run)")
     ap.add_argument("--use-gateway", nargs="?", const=DEFAULT_GATEWAY, metavar="GATEWAY_URL",
                     help=f"point agent_default's base URL at platform-gateway (default {DEFAULT_GATEWAY}, as KAP reaches it), "
@@ -1002,7 +1008,7 @@ def main() -> int:
     versions = ensure_workflows(api, publish=not a.draft)
     if a.dry_run:
         if not a.skip_eval:
-            evaluate(api, versions, 0, a.gate)
+            evaluate(api, versions, 0, a.gate, a.eval_workflow)
     elif a.foreground:
         finish(api, a)
     elif running := background_runs():
@@ -1012,7 +1018,8 @@ def main() -> int:
     else:
         # waiting for ingestion takes long: the rest (wait, test run, evaluation) goes on in the background
         args =[sys.executable, str(pathlib.Path(__file__).resolve()), "--finish", "--url", a.url, "--env", a.env, "--tenant", a.tenant,
-                "--ingest-wait", str(a.ingest_wait), "--eval-wait", str(a.eval_wait), "--gate", str(a.gate)] + (["--skip-eval"] if a.skip_eval else [])
+                "--ingest-wait", str(a.ingest_wait), "--eval-wait", str(a.eval_wait), "--gate", str(a.gate)] + (["--skip-eval"] if a.skip_eval else []) \
+            + [x for w in (a.eval_workflow or []) for x in ("--eval-workflow", w)]
         log = open(pathlib.Path(a.log).expanduser(), "a", encoding="utf-8")
         p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
                              env={**os.environ, "SETUP_PLATFORM_KEY": key, "PYTHONUNBUFFERED": "1"})  # the key stays out of the process list

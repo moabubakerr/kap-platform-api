@@ -197,3 +197,16 @@ def test_router_examples_point_at_its_paths(build):
     r1 = cfg["np"]["r1"]
     options = graph.route_options(cfg, "r1")
     assert r1["rewrite"] == "true" and len(decide.examples_of(r1["examples"], options)) == len(setup.ROUTER_EXAMPLES)
+
+
+def test_regression_set_parses_and_runs_on_ask_ai_only():
+    """The cases fixed on 8 Dec 2026, evaluated against askai_workflow (--eval-workflow askai_workflow)."""
+    cases = setup.cases_from_csv(ROOT / "samples" / "askai_poc" / "eval_askai_regression.csv")
+    assert len(cases) == 23 and all(c["question"] and c["expected"] and c["tags"] for c in cases)
+    arabic = [c for c in cases if "arabic" in c["tags"]]
+    assert len(arabic) == 6
+    # every figure the set requires is one KAP returned on the stand (Real GDP, inflation, non-hydrocarbon exports)
+    import re
+    known = {"185.2", "185.17", "2.6", "736.6", "715.9"}
+    figures = {alt.strip() for c in cases for item in c["must_include"] for alt in item.split("|") if re.fullmatch(r"\d+\.\d+", alt.strip())}
+    assert figures == known
