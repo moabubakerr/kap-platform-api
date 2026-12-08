@@ -131,7 +131,8 @@ SCOPE_TEXT = ("I can help with Qatar's economic indicators, SCEAI's articles and
 OXFORD_DOWN_TEXT = "Oxford Economics' data could not be reached just now. Please try again later."
 
 COND_ABOUT = "A greeting, thanks, or a question about the assistant itself or what it can do."
-COND_ARTICLES = "A question about SCEAI's articles or analysis: why something happened, explanations, policy, programmes, outlook, risks or opinion."
+COND_ARTICLES = ("A question about SCEAI's articles or analysis on a specific topic: why something happened, explanations, policy, programmes, outlook, risks or opinion. "
+                 "Not a general question about how Qatar's economy is doing: that is answered from the indicators.")
 COND_DATA = ("A question about SCEAI's economic indicators: a value, a period, a trend or change, a comparison of periods, growth, actual vs target, "
              "what an indicator means, a list of indicators, or how Qatar's economy is doing or performing in general. English or Arabic.")
 COND_OTHER = "Anything else: forecasts, other countries' data, unrelated topics."
