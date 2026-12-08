@@ -113,10 +113,12 @@ GROUP_SUMMARY = ("Combine the document summaries into one Markdown text with one
 
 INDICATOR_TOOLS = ["find_indicator", "get_indicator_value", "actual_vs_target", "get_change", "compare_indicators", "get_status", "top_movers"]
 LIMITS = {"timeout_seconds": 180, "max_retries": 1, "request_limit": 20, "tool_calls_limit": 15}
-# No retry: the data step fails for reasons a rerun repeats (an unknown indicator, a refused period), and
-# every retry sat in KAP's queue in front of other questions (Dec 2026: up to 4 attempts, 80 s of queue).
+# KAP's max_retries also covers the agent's own retries (a refused tool call or a rejected final reply goes
+# back to the model to correct): at 0 the first objection fails the job (8 Dec 2026: a correct trend reply
+# failed in 4 s). So 1 here; the workflow step itself does not retry (DATA_NP), because a whole rerun repeats
+# the same failure and waits in KAP's queue in front of other questions (Dec 2026: up to 4 attempts, 80 s).
 # Trends no longer take a call per period (the "Indicator series" step reads the series), so fewer calls.
-DATA_LIMITS = {"timeout_seconds": 120, "max_retries": 0, "request_limit": 20, "tool_calls_limit": 15}
+DATA_LIMITS = {"timeout_seconds": 120, "max_retries": 1, "request_limit": 20, "tool_calls_limit": 15}
 
 FALLBACK_TEXT = ("ASK AI could not confirm this from SCEAI's approved data. Please rephrase the question or ask about another indicator.\n\n"
                  "لم يتمكن ASK AI من تأكيد ذلك من بيانات المجلس المعتمدة. يرجى إعادة صياغة السؤال أو السؤال عن مؤشر آخر.")

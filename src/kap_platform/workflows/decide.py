@@ -29,8 +29,12 @@ def _json(text: str) -> dict[str, Any]:
 async def route_by_model(model: Any, request: str, options: list[tuple[str, str]]) -> tuple[str, str]:
     """(target node id, reason). Options: (target, condition)."""
     listing = "\n".join(f"{i + 1}. {cond}" for i, (_, cond) in enumerate(options))
+    # the reason comes first: written before the number, it makes the model weigh the paths (with
+    # {"route", "reason": "short"} it copied "short" and picked a path without reading the request)
     messages = [
-        {"role": "system", "content": 'You route a request to one path. Reply with one JSON object only: {"route": <number>, "reason": "short"}.'},
+        {"role": "system", "content": "You route a request to exactly one path. Read the current request (earlier turns are only context), "
+                                      "say in one sentence what it asks for, then choose the path whose description fits it best. Reply with "
+                                      'one JSON object only: {"reason": "<one sentence: what the request asks for>", "route": <the path\'s number>}.'},
         {"role": "user", "content": f"REQUEST:\n{request}\n\nPATHS (when to take each):\n{listing}"},
     ]
     data = _json(await model.complete(messages, 200))

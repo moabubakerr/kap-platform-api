@@ -579,3 +579,16 @@ def test_indicator_series_without_its_collection_takes_the_fallback(env):
     s = next(x for x in r["steps"] if x["node_id"] == "s")
     assert s["status"] == "failed" and s["note"] == "KAP has no collection named askai_indicators."
     assert r["status"] == "succeeded" and r["answer"] == "Could not confirm." and r["fallback_used"]
+
+
+def test_fallback_chosen_by_the_router_says_so(env):
+    c = cfg(
+        [["in", "entry", "", ""], ["r", "router", "Router", ""], ["ind", "agent", "ind_agent", ""], ["oos", "fallback", "Out of scope", ""], ["out", "output", "", ""]],
+        [["in", "r", "seq", "", ""], ["r", "ind", "cond", "inflation, prices", ""], ["r", "oos", "cond", "weather | football", ""], ["ind", "out", "seq", "", ""], ["oos", "out", "seq", "", ""]],
+        np={"oos": {"text": "Outside what I can answer."}},
+    )
+    run = start(env, c, input="Who won the football match?")
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    note = next(s["note"] for s in r["steps"] if s["node_id"] == "oos")
+    assert r["answer"] == "Outside what I can answer." and note == "Template answer returned because Router chose this path"
