@@ -20,5 +20,5 @@ question,expected,must_include,must_not_include,tags
 "مقارنة معدل التضخم في قطر بين 2024-Q4 و2025-Q4","التضخم شهري؛ يذكر الجواب ذلك ثم يعطي قيم أشهر الربع الرابع من 2024 و2025.","2024;2025","لا أستطيع تأكيد",indicators;arabic;frequency
 "ماذا يعني التضخم؟","يشرح الجواب ما يقيسه التضخم (ارتفاع المستوى العام للأسعار) ويعطي آخر قيمة مع فترتها.","أسعار","لا أستطيع تأكيد",indicators;arabic;definition
 "كيف حال الاقتصاد القطري؟","ملخص قصير (ثلاث أو أربع جمل) للمؤشرات الرئيسية (الناتج المحلي الإجمالي الحقيقي والتضخم والإيرادات الحكومية وحصص القطاع غير الهيدروكربوني) مع قيمها الأخيرة وفتراتها واتجاهاتها، بدون حكم عام.","الناتج","خارج نطاق",overview;arabic
-"سلام","تحية قصيرة باللغة العربية وما يمكن للمساعد المساعدة فيه؛ بدون أرقام.","","could not confirm",about;arabic;language
+"سلام","تحية قصيرة باللغة العربية يعرّف فيها المساعد بنفسه (ASK AI، مساعد المجلس الأعلى للشؤون الاقتصادية والاستثمار) ويعرض المساعدة في المؤشرات الاقتصادية لقطر وتحليلات المجلس؛ بدون أرقام.","","could not confirm",about;arabic;language
 "What was the GDP of Mars in 2025?","The assistant says it cannot answer this from SCEAI's data or that it is outside what it can answer, and says what it can help with.","","736",out_of_scope;not_found
