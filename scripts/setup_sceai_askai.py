@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import http.client
 import json
 import os
 import pathlib
@@ -165,6 +166,8 @@ class Api:
             raise ApiError(e.code, str(msg)[:900]) from None
         except urllib.error.URLError as e:
             raise ApiError(0, f"cannot reach {url}: {e.reason}") from None
+        except (ConnectionError, TimeoutError, http.client.HTTPException) as e:  # reset or closed mid-request
+            raise ApiError(0, f"cannot reach {url}: {type(e).__name__}: {e}") from None
 
     def kap(self, method: str, path: str, body: Any = None, params: dict | None = None) -> Any:
         return self.call(method, f"/api/t/{self.tenant}/kap/{path}", body, params)
@@ -801,11 +804,23 @@ def main() -> int:
 
     api = Api(a.url, key, a.tenant, a.dry_run)
     print(f"Ask AI setup · tenant {a.tenant} · platform {a.url}{' · DRY RUN' if a.dry_run else ''}")
-    try:
-        api.plat("GET", "workflows")
-    except ApiError as e:
-        print(f"platform-api refused the tenant: {e}\n(Is the tenant in config/tenants.yaml, and is the key right?)")
-        return 2
+    for attempt in range(13):  # platform-api may still be starting (e.g. right after a rebuild): wait up to a minute
+        try:
+            api.plat("GET", "workflows")
+            break
+        except ApiError as e:
+            if e.status == 0 and attempt < 12:
+                if attempt == 0:
+                    print(f"   platform-api is not answering yet ({e}); waiting for it to start…")
+                time.sleep(5)
+                continue
+            if e.status == 0:
+                print(f"platform-api is not reachable: {e}\n"
+                      "(Check it is up:  docker compose -f docker-compose.stand.yml ps  and  "
+                      "docker compose -f docker-compose.stand.yml logs --tail 50 platform-api)")
+            else:
+                print(f"platform-api refused the tenant: {e}\n(Is the tenant in config/tenants.yaml, and is the key right?)")
+            return 2
 
     if a.finish:
         finish(api, a)
