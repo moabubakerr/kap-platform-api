@@ -61,6 +61,16 @@ def scale_of(fmt: Any) -> str | None:
     return scale.lower() if scale else None
 
 
+def decimals_of(fmt: Any) -> int | None:
+    """Decimal places in SCEAI's Format ('bn0.00' → 2, '0.0' → 1, '0' → 0), None without a format
+    (the Ask AI app's decimals_from_format, which rounds its cards the same way)."""
+    f = str(fmt or "").strip()
+    if not f:
+        return None
+    digits = re.sub(r"[^\d.]", "", f)
+    return len(digits.split(".")[-1]) if "." in digits else 0
+
+
 def display_unit(unit: Any, fmt: Any, arabic: bool = False) -> str:
     """The unit as it is shown beside a figure, scale first: 'QAR' + 'bn0.0' → 'Bn QAR' (Arabic: 'مليار ريال')."""
     u = str(unit or "").strip()
@@ -108,6 +118,10 @@ def enrich(facts: Mapping[str, Any], rows: list[Mapping[str, Any]]) -> tuple[dic
         if unit or row.get("unit_en") is not None:
             ind["unit"] = unit
             added.append(f"unit {unit or '(none)'}")
+        places = decimals_of(row.get("format"))
+        if places is not None:  # the catalogue's decimals: the app's cards round to them too
+            ind["decimals"] = places
+            added.append(f"{places} decimal" + ("" if places == 1 else "s"))
         if str(row.get("unit_ar") or "").strip():
             ind["unit_ar"] = display_unit(row.get("unit_ar"), row.get("format"), arabic=True)
         for key, col in (("definition", "definition_en"), ("definition_ar", "definition_ar")):

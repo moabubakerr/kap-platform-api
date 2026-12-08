@@ -733,7 +733,7 @@ def details_run(env):
 def test_indicator_details_adds_the_catalogue_unit(env):
     env["db"]["catalogue"] = {"scai_indicators": [GDP_ROW]}
     d, prompt = details_run(env)
-    assert d["status"] == "done" and d["note"] == "Real GDP: unit Bn QAR, definition (from SCEAI's catalogue)"
+    assert d["status"] == "done" and d["note"] == "Real GDP: unit Bn QAR, 1 decimal, definition (from SCEAI's catalogue)"
     assert '"unit": "Bn QAR"' in prompt and "Gross domestic product at constant prices." in prompt
 
 

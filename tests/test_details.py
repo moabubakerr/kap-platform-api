@@ -26,7 +26,8 @@ def test_enrich_adds_unit_and_definitions():
     gdp = out["indicators"][0]
     assert gdp["unit"] == "Bn QAR" and gdp["unit_ar"] == "مليار ريال قطري" and gdp["definition"].startswith("The value of goods")
     assert gdp["definition_ar"].startswith("قيمة") and gdp["values"] == facts["indicators"][0]["values"]
-    assert note == "Real GDP: unit Bn QAR, definition; Unknown: not in the catalogue (from SCEAI's catalogue)"
+    assert note == "Real GDP: unit Bn QAR, 1 decimal, definition; Unknown: not in the catalogue (from SCEAI's catalogue)"
+    assert gdp["decimals"] == 1 and details.decimals_of("bn0.00") == 2 and details.decimals_of("0") == 0 and details.decimals_of(None) is None
     # an id only in the series request is found too
     out, _ = details.enrich({"indicators": [{"name": "Real GDP", "series": {"external_id": GDP}}]}, [ROW])
     assert out["indicators"][0]["unit"] == "Bn QAR"
