@@ -133,6 +133,12 @@ def reachable(cfg: Mapping[str, Any], start: str) -> set[str]:
 
 
 # ---------------------------------------------------------------- moving the run
+def except_of(edge: list[Any]) -> set[str]:
+    """The step ids of a plain edge's condition "except a5 f1" (empty for any other condition)."""
+    cond = str(edge[3] or "").strip()
+    return set(cond[len("except"):].replace(",", " ").split()) if cond.lower().startswith("except ") else set()
+
+
 def edge_active(edge: list[Any], src: Step) -> bool | None:
     """True / False once decided, None while the source has not finished."""
     if src.status not in FINISHED:
@@ -142,7 +148,10 @@ def edge_active(edge: list[Any], src: Step) -> bool | None:
     kind = edge[2]
     if src.status == "done":
         if kind in ("seq", "par"):
-            return True
+            # out of a router, "except a5 f1": not taken when the router chose one of those steps (e.g. no Oxford
+            # job for a greeting in the combined workflow)
+            skip = except_of(edge)
+            return not (skip and src.kind == "router" and set(src.chosen or []) & skip)
         if kind == "cond":
             return edge[1] in (src.chosen or [])
         return False  # delegate, fallback: only on failure

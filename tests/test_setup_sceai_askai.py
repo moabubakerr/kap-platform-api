@@ -168,7 +168,7 @@ def test_oxford_queues_behind_the_sceai_data_step():
     """SCEAI runs one KAP agent job at a time: Oxford starts with the data step (after the router), and
     the data step comes first in the node list, so it is submitted to KAP first."""
     cfg = setup.wf_combined()["cfg"]
-    assert [e[0] for e in cfg["edges"] if e[1] == "ox"] == ["r1"]
+    assert [(e[0], e[3]) for e in cfg["edges"] if e[1] == "ox"] == [("r1", "except a5")]  # not for a greeting (a5)
     order = [n[0] for n in cfg["nodes"]]
     assert order.index("a1") < order.index("ox")
 

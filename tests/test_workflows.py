@@ -902,3 +902,18 @@ def test_latest_is_taken_at_the_finest_frequency(env):
     # asked for the year, or for a period: the agent's value stays
     for q in ("What is the latest annual Real GDP?", "What was Real GDP in 2025?"):
         assert series_step(q)["note"].startswith("No series asked for")
+
+
+def test_router_edge_except_skips_a_step_for_some_paths():
+    """Combined workflow: no Oxford job (10-30 s in KAP's single slot) when the router chose the greeting path."""
+    c = cfg([["in", "entry", "", ""], ["r", "router", "Router", ""], ["ind", "agent", "ind_agent", ""], ["doc", "agent", "doc_agent", ""],
+             ["x", "agent", "writer", ""], ["out", "output", "", ""]],
+            [["in", "r", "seq", "", ""], ["r", "ind", "cond", "inflation, prices", ""], ["r", "doc", "cond", "hello | thanks", ""],
+             ["r", "x", "seq", "except doc", ""], ["ind", "out", "seq", "", ""], ["doc", "out", "seq", "", ""], ["x", "out", "seq", "", ""]])
+    assert graph.except_of(["r", "x", "seq", "except doc, f1", ""]) == {"doc", "f1"} and graph.except_of(["r", "x", "seq", "", ""]) == set()
+    steps = {n[0]: Step(n[0], n[1], n[2]) for n in c["nodes"]}
+    steps["in"].status = "done"
+    steps["r"].status, steps["r"].chosen = "done", ["doc"]
+    assert graph.advance(c, steps) == (["doc"], ["ind", "x"])  # the greeting: x is skipped
+    steps["r"].chosen = ["ind"]
+    assert graph.advance(c, steps) == (["ind", "x"], ["doc"])
