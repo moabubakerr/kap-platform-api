@@ -181,3 +181,10 @@ def test_oxford_failure_answers_in_the_oxford_half():
     assert fb == ["f4"] and "oxford" in next(n[2] for n in cfg["nodes"] if n[0] == "f4").lower()
     assert cfg["np"]["f4"]["text"] == setup.OXFORD_DOWN_TEXT and "onErr" not in cfg["np"]["ox"]
     assert not any(e[0] == "ox" and e[1] == "f2" for e in cfg["edges"])  # SCEAI's own fallback is not involved
+
+
+def test_composer_prompt_has_no_example_figures():
+    """8 Dec 2026: the composer wrote 2.62 (its rounding example "2.6162 becomes 2.62") into an answer about
+    GDP growth; the numeric check failed it. Its prompt describes the rules without concrete figures or years."""
+    import re
+    assert not re.findall(r"\d+\.\d+|\b(19|20)\d\d\b", setup.COMPOSER_PROMPT)
