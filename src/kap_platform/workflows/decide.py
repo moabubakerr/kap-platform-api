@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from .graph import CHECKS
@@ -61,12 +61,13 @@ def numbers_in(text: str) -> list[str]:
 
 
 def _matches(figure: str, sources: set[Decimal]) -> bool:
-    """A figure matches a source value written in full or rounded to the figure's decimals."""
+    """A figure matches a source value written in full, rounded to the figure's decimals, or cut off there
+    (715.866 written 715.86: the source's own digits, a rounding slip, not an invented number)."""
     a = Decimal(figure)
     step = Decimal(1).scaleb(a.as_tuple().exponent)
     for e in sources:
         try:
-            if e == a or e.quantize(step, rounding=ROUND_HALF_UP) == a:
+            if e == a or e.quantize(step, rounding=ROUND_HALF_UP) == a or e.quantize(step, rounding=ROUND_DOWN) == a:
                 return True
         except InvalidOperation:  # a digit run too long to round (an id, not a figure)
             continue

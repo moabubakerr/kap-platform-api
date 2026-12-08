@@ -743,3 +743,31 @@ def test_indicator_details_never_fails_the_run(env):
     env["db"]["catalogue"] = {"scai_indicators": OSError("connection refused")}
     d, _ = details_run(env)
     assert d["status"] == "done" and d["output"] == GDP_FACTS and "could not be read (OSError: connection refused)" in d["note"]
+
+
+# ---------------------------------------------------------------- a failed check goes back to the writer once
+REWRITE = {**CHECKED, "np": {"b": {"run": "platform"}, "v": {"check": "Numbers match the source data", "rewrite": "1"}}}
+
+
+def test_failed_check_rewrites_the_answer_once(env):
+    env["db"]["prompts"] = {"writer": ["You write the answer."]}
+    env["model"].agent_reply = ["Inflation rose by 0.52 points to 4.17% in March 2026.", "Inflation was 4.17% in March 2026."]
+    run = start(env, REWRITE)
+    tick(env, run["id"])
+    env["kap"].finish("ind_agent", FACTS)
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    v = next(s for s in r["steps"] if s["node_id"] == "v")
+    assert r["answer"] == "Inflation was 4.17% in March 2026." and v["note"].startswith("Numbers match the source data: passed after 1 rewrite of writer")
+    second = env["model"].calls[-1][1]["content"]
+    assert "rejected by the check" in second and "not in the source data: 0.52" in second
+
+    # rewritten and still wrong: the failure path, as before
+    env["model"].agent_reply = ["It rose by 0.52 points.", "It rose by 0.52 points again."]
+    run = start(env, REWRITE)
+    tick(env, run["id"])
+    env["kap"].finish("ind_agent", FACTS)
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    v = next(s for s in r["steps"] if s["node_id"] == "v")
+    assert r["answer"] == runner.TEMPLATE and v["note"].startswith("Numbers match the source data: failed after 1 rewrite of writer")

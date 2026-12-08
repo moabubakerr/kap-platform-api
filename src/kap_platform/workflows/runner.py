@@ -17,7 +17,8 @@ Step settings from the designer that are honoured:
                       lang = "request": reply in the current message's language (Arabic or English, from its letters)
   aggregator          merge (Merge all results → the aggregator agent combines | First successful result), wait
   router              by (Rule-based conditions → words of the conditions | an agent's name → the model decides), def
-  validator           check, onFail (Use the fallback | Stop and return an explanation)
+  validator           check, onFail (Use the fallback | Stop and return an explanation), rewrite (times a failed answer
+                      goes back, with the reason, to the platform agent step that wrote it; default 0)
   tool (indicator_series)  collection (KAP collection name, default askai_indicators), max (newest values kept)
   tool (indicator_details) source (the platform's PostgreSQL source holding SCEAI's catalogue, default scai_indicators)
   human review        tl, late (Reject the result | Escalate… → keeps waiting; escalation is not available)
@@ -343,18 +344,38 @@ class Tick:
         if not answer:
             await self.fail_step(nid, "Nothing to check: the earlier steps produced no answer.", policy)
             return
-        try:
-            if check == decide.NUMBERS_CHECK:  # in code: exact, and no model call
-                ok, why = decide.check_numbers(answer, request, await self.evidence(without={src for src, _, _ in ins}))
-            else:
-                ok, why = await decide.check_answer(await self.model(), check, request, answer, await self.evidence())
-        except Exception as exc:
-            await self.fail_step(nid, f"The check could not run: {exc}", policy)
-            return
+        # rewrite: a failed check sends the answer back once to the platform agent step that wrote it, with the
+        # reason, before the failure path (the composer computed a change itself and the user got "could not confirm")
+        rewrites = graph.int_or(p.get("rewrite"), 0)
+        rewritten = 0
+        while True:
+            try:
+                if check == decide.NUMBERS_CHECK:  # in code: exact, and no model call
+                    ok, why = decide.check_numbers(answer, request, await self.evidence(without={src for src, _, _ in ins}))
+                else:
+                    ok, why = await decide.check_answer(await self.model(), check, request, answer, await self.evidence())
+            except Exception as exc:
+                await self.fail_step(nid, f"The check could not run: {exc}", policy)
+                return
+            writer = next((src for src, _, _ in ins if src in self.nodes and self.direct(src)), None) if len(ins) == 1 else None
+            if ok or rewritten >= rewrites or writer is None:
+                break
+            rewritten += 1
+            first = self.steps[writer].output or ""
+            await self.answer_directly(writer, (self.steps[writer].input or "") +
+                                       f"\n\nYour previous answer was rejected by the check ({check}): {why}.\nPrevious answer:\n{first}\n\n"
+                                       "Write it again. Use only figures that appear in the payload, rounded as your instructions say; "
+                                       "never compute a difference, percentage or average yourself.")
+            if self.steps[writer].status != "done":
+                await self.fail_step(nid, f"{check}: failed. {why}; the rewrite gave no answer.", policy)
+                return
+            ins = graph.inputs_of(self.cfg, self.steps, nid)
+            answer = graph.combine(ins, self.entry_id)
+        again = f" after {rewritten} rewrite of {self.steps[writer].label}" if rewritten and writer else ""
         if ok:
-            await self.finish_step(nid, answer, f"{check}: passed. {why}".strip())
+            await self.finish_step(nid, answer, f"{check}: passed{again}. {why}".strip())
         else:
-            await self.fail_step(nid, f"{check}: failed. {why}".strip(), policy)
+            await self.fail_step(nid, f"{check}: failed{again}. {why}".strip(), policy)
 
     def direct(self, nid: str) -> bool:
         """An agent step set to run on the platform: one model call, no KAP job (for agents without tools)."""

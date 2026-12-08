@@ -77,3 +77,11 @@ def test_series_summary_is_computed_not_picked():
     # the summary's figures pass the numeric check when the composer copies them
     ok, _ = decide.check_numbers("Real GDP rose by 64.71 Bn QAR (9.63%) from 671.93 in 2019 to 736.64 in 2025.", "", json.dumps(s))
     assert ok
+
+
+def test_numbers_check_accepts_a_cut_off_figure_not_a_computed_one():
+    """8 Dec 2026: 715.866 written 715.86 is the source's digits; 20.78 (a change the composer worked out) is not."""
+    evidence = '{"values": [{"period": "2024-01-01", "value": "715.866"}, {"period": "2025-01-01", "value": "736.638"}]}'
+    assert decide.check_numbers("Real GDP was 715.86 Bn QAR in 2024.", "", evidence)[0]
+    ok, why = decide.check_numbers("It rose by 20.78 Bn QAR (2.90%).", "", evidence)
+    assert not ok and why == "not in the source data: 20.78, 2.90"
