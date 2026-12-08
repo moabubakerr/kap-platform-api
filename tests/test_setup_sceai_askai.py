@@ -1,0 +1,56 @@
+"""The Ask AI setup script's workflows pass the platform's own graph checks, and its test sets parse."""
+import importlib.util
+import pathlib
+
+import pytest
+
+from kap_platform.workflows import graph
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("setup_sceai_askai", ROOT / "scripts" / "setup_sceai_askai.py")
+setup = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(setup)
+
+AGENTS = ["askai_data_agent", "askai_composer_agent", "askai_articles_agent", "askai_about_agent", "askai_followup_agent", "askai_oxford_agent"]
+
+
+@pytest.mark.parametrize("build", [setup.wf_main, setup.wf_combined, setup.wf_oxford])
+def test_workflows_are_valid(build):
+    cfg = build()["cfg"]
+    assert graph.problems(cfg, AGENTS) == []
+    used = {n[2] for n in cfg["nodes"] if n[1] == "agent"}
+    assert used <= set(AGENTS)
+    # every agent step either has a failure path or is allowed to fail on its own
+    for n in cfg["nodes"]:
+        if n[1] == "agent":
+            assert graph.failure_handled(cfg, n[0]) or cfg["np"].get(n[0], {}).get("onErr") == "Continue without this result", n
+
+
+def test_unknown_agent_is_reported():
+    assert any("no such agent" in p for p in graph.problems(setup.wf_main()["cfg"], AGENTS[1:]))
+
+
+def test_sceai_part_comes_before_oxford():
+    edges = [e for e in setup.wf_combined()["cfg"]["edges"] if e[1] == "out"]
+    assert [e[0] for e in edges].index("v1") < [e[0] for e in edges].index("ox")
+
+
+def test_agents_match_the_workflows():
+    class FakeApi:
+        def kap_all(self, path):
+            return [{"name": "sceai_indicators_oxford", "allowed_tools": ["EconomicData", "EconomicAnalysis", "find_indicator"]}]
+
+    specs = setup.agent_specs(FakeApi())
+    assert [s["name"] for s in specs] == AGENTS
+    by = {s["name"]: s for s in specs}
+    assert by["askai_oxford_agent"]["allowed_tools"] == ["EconomicAnalysis", "EconomicData"]
+    assert "get_time_series" not in by["askai_data_agent"]["allowed_tools"]
+    assert all(len(s["system_prompt"]) <= 8192 and len(s["collections"]) <= 2 for s in specs)
+
+
+@pytest.mark.parametrize("file", ["eval_askai_workflow.csv", "eval_askai_combined.csv"])
+def test_test_sets_parse(file):
+    cases = setup.cases_from_csv(ROOT / "samples" / "askai_poc" / file)
+    assert cases and all(c["question"] for c in cases)
+    assert all(isinstance(c["must_include"], list) for c in cases)
+    assert any(len(c["must_include"]) > 1 for c in cases)  # ";" splits terms

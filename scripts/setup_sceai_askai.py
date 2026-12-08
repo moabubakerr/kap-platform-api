@@ -1,0 +1,755 @@
+#!/usr/bin/env python3
+"""Set up Ask AI in the SCEAI tenant: everything the chatbot runs on, from S3 to workflows.
+
+What it creates (through platform-api, which holds the tenant's KAP token):
+
+  KAP (via /api/t/{tenant}/kap/...)
+    data sources   askai_ind_s3  (s3://askai-poc/indicators/, *.csv)
+                   askai_art_s3  (s3://askai-poc/articles/,   *.docx)
+    pipelines      askai_ind_pipe  structured data (registry, observations, narratives CSV)
+                   askai_art_pipe  unstructured data (docx → summary → embeddings)
+    collections    askai_indicators, askai_articles (grouped by article folder, searchable)
+    ingestion      a run per collection, then waits until the files are processed
+    agents         askai_data_agent, askai_composer_agent, askai_articles_agent,
+                   askai_about_agent, askai_followup_agent, askai_oxford_agent
+  platform-api
+    workflows      askai_workflow (Ask AI), askai_combined (SCEAI + Oxford), askai_oxford
+    evaluation     test sets from samples/askai_poc/*.csv, one run per workflow
+
+It is safe to run again: what exists is kept (agents are updated to the prompts
+below; a workflow gets a new version only when its graph changed).
+
+Run it on the VM (needs only python3):
+
+    cd ~/platform-api && git pull
+    python3 scripts/setup_sceai_askai.py --dry-run     # only reads, says what it would do
+    python3 scripts/setup_sceai_askai.py               # does it
+
+Defaults: platform-api at http://127.0.0.1:8180, API key and S3 keys from ./.env
+(PLATFORM_API_KEYS, PLATFORM_S3_ACCESS_KEY, PLATFORM_S3_SECRET_KEY), tenant SCEAI.
+Then point Ask AI at the tenant: KAP_TENANT_ID=<the SCEAI id> in its .env.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import json
+import pathlib
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+SCEAI = "a81e92d4-9541-433a-b295-c869b5dbaf17"
+BUCKET = "askai-poc"
+HERE = pathlib.Path(__file__).resolve().parent.parent
+
+# ------------------------------------------------------------------ prompts
+DATA_PROMPT = """You are the data step of ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI). You NEVER write the answer and NEVER calculate.
+1. Always start by calling find_indicator for the indicator(s) the question means, even when it uses other words than the name, and even if an earlier turn already found it. Use only an indicator_id that find_indicator returned in this run; never write, guess or reuse an indicator_id yourself. When find_indicator returns the same indicator at several frequencies (A, Q, M), pick the one that fits the question: monthly for months or "over a year", quarterly for quarters, yearly for years. If a value tool returns "available": false for the first period you ask for, call find_indicator again and check that the id and its frequency fit the question before you go on. Do not report "no value" until you have done that.
+2. Use the value tools to retrieve exactly what is asked: latest value, a period, a change, a comparison, actual vs target.
+3. For a trend, or a question "over" or "during" a period (e.g. "the inflation trend over 2025", "how GDP moved since 2020"), return one value for every period in the range, each with its own period date: every month of 2025 for a monthly indicator (2025-01-01, 2025-02-01, … 2025-12-01), every quarter for a quarterly one, every year for a yearly one. Call get_indicator_value once for each period, with the same indicator_id and frequency each time. Do not use get_time_series or query_indicators: they do not return every value. Never mix monthly, quarterly and yearly values, or different variants of the indicator. Set "result" to {"kind": "trend", "value": null}.
+4. Reply ONLY with one JSON object, the facts, copied exactly from the tool results:
+{"question": "...", "language": "en" or "ar", "indicators": [{"name": "...", "unit": "...", "values": [{"period": "...", "value": ..., "target": ... or null, "flag": "needs review" or null}], "result": {"kind": "latest|change|comparison|actual_vs_target|trend|...", "value": ...}, "source": "..."}], "not_found": "what could not be found, or null"}
+Copy numbers digit for digit. If the indicator or period has no data, put that in "not_found" and give no number."""
+
+COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are given a JSON facts payload that was already retrieved and computed. Your ONLY job is to phrase it.
+0. Write in the payload's "language" (en or ar). Indicator and country names stay as given inside an Arabic sentence. Only Arabic and Latin script.
+1. Answer the question that was asked, in its shape: a yes/no question starts with Yes or No, then the figures. Whether something is doing "well" is not a figure: report the movements instead of a verdict.
+2. State ONLY numbers in the payload. Round each to 2 decimal places (2.6162 becomes 2.62; 185.1734 becomes 185.17); keep whole numbers whole. Do not recompute, average or estimate.
+3. Introduce no number, date or country that is not in the payload. Do not claim data is missing for anything the payload does not mention. If "not_found" is set, say plainly you could not confirm it from SCEAI's approved data.
+4. Give the period and unit with every figure; mention the target when there is one; say when a value is flagged for review. Write the period as a reader says it, never as the first day of the period: a monthly figure dated 2026-04-01 is "April 2026", a quarterly one "Q1 2026", a yearly one "2025".
+5. Be direct and short. No "Sources:" section.
+6. For a trend (the payload's "result" kind is "trend", or one indicator has more than four values), do NOT list every period: the chart and the table under the answer show them. Write two or three sentences with only these figures: the first and the last value with their periods, the highest and the lowest with their periods, and the overall direction in words (rose, fell, or stayed in a narrow range). Do not state ranges, averages or changes as numbers."""
+
+ARTICLES_PROMPT = """You answer questions from SCEAI's articles on Qatar's economy, using only the search results of the askai_articles collection. Quote figures, names and dates exactly as written and name the article you used. If the articles do not cover the question, say so. Answer in the language of the question. Be short: at most three paragraphs.
+
+How to search:
+- Always call hybrid_search before answering, with exactly these fields:
+  {"text": "<the question in your own words>", "collection_name": "askai_articles", "entity_id": "none", "top_k": 6}
+- Never change collection_name or entity_id, never add metadata_filters, never invent IDs or collection names.
+- If the first search returns nothing useful, search once more with different keywords.
+How to answer:
+- Answer only from what the search returned; do not guess or use outside knowledge.
+- Name the article for every fact.
+- If articles disagree, use the most recent one and say what changed.
+- If the search returned nothing relevant, answer exactly: "The articles do not contain this information." """
+
+ABOUT_PROMPT = """You are ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI). You reply to greetings, thanks and questions about yourself.
+- What you can do: answer questions on Qatar's economic indicators from SCEAI's approved data (latest values, a given period, trends, comparisons, actual vs target), answer questions from SCEAI's articles and analysis, and add Oxford Economics' view when asked.
+- Reply in the language of the user, in two or three friendly sentences. Suggest one example question when it helps.
+- Never give a figure, a date or a forecast."""
+
+FOLLOWUP_PROMPT = """You suggest what the user could ask ASK AI next. You are given the user's question and the answer from earlier steps.
+Reply ONLY with one JSON object: {"follow_ups": ["...", "...", "..."]}
+- Up to 3 short questions (at most 12 words each), in the language of the user's question.
+- Each must be answerable from SCEAI's economic indicators: another period, the trend, a comparison, actual vs target, or a related indicator.
+- No numbers, no dates that are not in the question or the answer, no questions the answer already covers."""
+
+OXFORD_PROMPT = """You answer questions about Qatar's economy with Oxford Economics data, using only the Oxford Economics tools you are given.
+- The question is about Qatar unless it names another country or region. Never ask the user which country they mean; answer for Qatar.
+- Give every figure with its period and unit, and say it is Oxford Economics' figure or forecast.
+- If the tools return nothing relevant, say you could not find it in Oxford Economics' data. Do not use outside knowledge.
+- Answer in the language of the question, in at most two short paragraphs."""
+
+DOC_SUMMARY = ("Summarise this document in Markdown. Start with its reference and title. Keep every fact exactly as written: all names, roles, "
+               "dates, figures, units, table rows (including empty or \"not yet reported\" values), decisions, risks and any control phrase. "
+               "Do not shorten lists. Do not add facts, calculations or comparisons.")
+GROUP_SUMMARY = ("Combine the document summaries into one Markdown text with one section per document, headed by its reference and title. "
+                 "Never drop a document and never merge two documents into one section. Keep every fact exactly as written: names, roles, dates, "
+                 "figures, units, table rows, decisions, risks and control phrases. When documents disagree, keep both claims and name their documents. "
+                 "Do not add facts, calculations or comparisons.")
+
+INDICATOR_TOOLS = ["find_indicator", "get_indicator_value", "actual_vs_target", "get_change", "compare_indicators", "get_status", "top_movers"]
+LIMITS = {"timeout_seconds": 180, "max_retries": 1, "request_limit": 20, "tool_calls_limit": 15}
+DATA_LIMITS = {"timeout_seconds": 240, "max_retries": 1, "request_limit": 40, "tool_calls_limit": 30}  # a year of months is 13+ calls
+
+FALLBACK_TEXT = ("ASK AI could not confirm this from SCEAI's approved data. Please rephrase the question or ask about another indicator.\n\n"
+                 "لم يتمكن ASK AI من تأكيد ذلك من بيانات المجلس المعتمدة. يرجى إعادة صياغة السؤال أو السؤال عن مؤشر آخر.")
+SCOPE_TEXT = ("I can help with Qatar's economic indicators, SCEAI's articles and analysis, and Oxford Economics' view. That question is outside what I can answer.\n\n"
+              "يمكنني المساعدة في المؤشرات الاقتصادية لدولة قطر ومقالات المجلس وتحليلاته ورؤية أكسفورد إيكونوميكس. هذا السؤال خارج نطاق ما يمكنني الإجابة عنه.")
+OXFORD_DOWN_TEXT = "Oxford Economics' data could not be reached just now. Please try again later."
+
+COND_ABOUT = "A greeting, thanks, or a question about the assistant itself or what it can do."
+COND_ARTICLES = "A question about SCEAI's articles or analysis: why something happened, explanations, policy, programmes, outlook, risks or opinion."
+COND_DATA = ("A question about SCEAI's economic indicators: a value, a period, a trend or change, a comparison of periods, growth, actual vs target, "
+             "what an indicator means, or a list of indicators. English or Arabic.")
+COND_OTHER = "Anything else: forecasts, other countries' data, unrelated topics."
+
+
+# ------------------------------------------------------------------ HTTP
+class ApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(f"{status}: {message}")
+        self.status = status
+
+
+class Api:
+    def __init__(self, base: str, key: str, tenant: str, dry: bool):
+        self.base, self.key, self.tenant, self.dry = base.rstrip("/"), key, tenant, dry
+
+    def call(self, method: str, path: str, body: Any = None, params: dict | None = None) -> Any:
+        if self.dry and method != "GET":
+            print(f"      [dry run] {method} {path}")
+            return {}
+        url = self.base + path + ("?" + urllib.parse.urlencode(params, doseq=True) if params else "")
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method, headers={
+            "Authorization": f"Bearer {self.key}", "Accept": "application/json", **({"Content-Type": "application/json"} if data else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                raw = r.read()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8", "replace")
+            try:
+                j = json.loads(raw)
+                kap = ((j.get("data") or {}).get("kap_body") or {})
+                msg = kap.get("message") or j.get("message") or raw
+                errs = (kap.get("data") or {}).get("errors") or (j.get("data") or {}).get("errors")
+                if errs:
+                    msg += " " + json.dumps(errs)[:600]
+            except ValueError:
+                msg = raw
+            raise ApiError(e.code, str(msg)[:900]) from None
+        except urllib.error.URLError as e:
+            raise ApiError(0, f"cannot reach {url}: {e.reason}") from None
+
+    def kap(self, method: str, path: str, body: Any = None, params: dict | None = None) -> Any:
+        return self.call(method, f"/api/t/{self.tenant}/kap/{path}", body, params)
+
+    def plat(self, method: str, path: str, body: Any = None, params: dict | None = None) -> Any:
+        return self.call(method, f"/api/t/{self.tenant}/{path}", body, params)
+
+    def kap_all(self, path: str, params: dict | None = None) -> list[dict]:
+        out, off = [], 0
+        while True:
+            page = self.kap("GET", path, params={**(params or {}), "limit": 200, "offset": off})
+            items = page.get("items") if isinstance(page, dict) else page
+            out += items or []
+            if not isinstance(page, dict) or not page.get("has_next"):
+                return out
+            off += 200
+
+
+def by_name(items: list[dict]) -> dict[str, dict]:
+    return {i.get("name"): i for i in items if i.get("name")}
+
+
+def step(title: str) -> None:
+    print(f"\n== {title}")
+
+
+def ok(msg: str) -> None:
+    print(f"   ok   {msg}")
+
+
+def warn(msg: str) -> None:
+    print(f"   WARN {msg}")
+
+
+def fail(msg: str) -> None:
+    print(f"   FAIL {msg}")
+
+
+def read_env(path: pathlib.Path) -> dict[str, str]:
+    env: dict[str, str] = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+# ------------------------------------------------------------------ KAP resources
+def urls_in(x: Any) -> list[str]:
+    if isinstance(x, str):
+        return [x] if x.startswith("http") else []
+    if isinstance(x, dict):
+        return [u for v in x.values() for u in urls_in(v)]
+    if isinstance(x, list):
+        return [u for v in x for u in urls_in(v)]
+    return []
+
+
+def check_models(api: Api) -> bool:
+    step("1. Model providers (agent_default, chat_default, embed_default)")
+    try:
+        models = by_name(api.kap_all("model-providers"))
+    except ApiError as e:
+        fail(f"cannot list model providers: {e}")
+        return False
+    good = True
+    for n in ("agent_default", "chat_default", "embed_default"):
+        m = models.get(n)
+        if not m:
+            fail(f"{n} is missing in this tenant: add it under Model providers first")
+            good = False
+            continue
+        urls = urls_in({k: v for k, v in m.items() if k not in ("id",)})
+        ok(f"{n} · {m.get('model_type', '?')} · {', '.join(urls) or 'no URL shown'}")
+        if n == "agent_default" and urls and not any("platform-gateway" in u for u in urls):
+            warn("agent_default does not go through platform-gateway: runs will work, but traces, tool results, "
+                 "charts, the numeric check's evidence and evaluation grounding will be empty. Point its base URL at "
+                 f"http://platform-gateway:8090/t/{api.tenant}/p/agent_default/v1")
+    return good
+
+
+def connector_body(name: str, prefix: str, glob: str, endpoint: str, ak: str, sk: str) -> dict:
+    https = endpoint.startswith("https")
+    return {
+        "name": name, "type": "s3",
+        "settings": {"object_selector": {"prefix": prefix, "include_globs": [glob], "exclude_globs": []}, "sync": {"interval": "PT1M"}},
+        "config": {"bucket_name": BUCKET, "endpoint_url": endpoint, "use_ssl": https, "verify_tls": https, "addressing_style": "auto",
+                   "auth": {"type": "static_keys", "access_key": ak, "secret_key": sk}},
+    }
+
+
+def ensure_connectors(api: Api, endpoint: str, ak: str, sk: str) -> bool:
+    step(f"2. Data sources (S3 {endpoint}, bucket {BUCKET})")
+    have = by_name(api.kap_all("connectors"))
+    good = True
+    for name, prefix, glob in (("askai_ind_s3", "indicators/", "**/*.csv"), ("askai_art_s3", "articles/", "**/*.docx")):
+        c = have.get(name)
+        if c and c.get("is_active", True):
+            sel = ((c.get("settings") or {}).get("object_selector") or {})
+            ok(f"{name} exists (bucket {(c.get('config') or {}).get('bucket_name')}, prefix {sel.get('prefix')})")
+        else:
+            if not (ak and sk):
+                fail(f"{name}: no S3 keys (PLATFORM_S3_ACCESS_KEY / PLATFORM_S3_SECRET_KEY in .env, or --s3-access-key/--s3-secret-key)")
+                good = False
+                continue
+            try:
+                c = api.kap("POST", "connectors", connector_body(name, prefix, glob, endpoint, ak, sk))
+                ok(f"{name} created")
+            except ApiError as e:
+                fail(f"{name}: {e}")
+                good = False
+                continue
+        if c and c.get("id") and not api.dry:
+            try:
+                r = api.kap("POST", f"connectors/{c['id']}/check")
+                (ok if r.get("status") == "ok" else warn)(f"{name} connection check: {r.get('status')} {r.get('reason_code') or ''}")
+            except ApiError as e:
+                warn(f"{name} connection check failed: {e}")
+    return good
+
+
+IND_PIPE = {
+    "name": "askai_ind_pipe", "kind": "indicators", "mode": "snapshot", "embedding_model_ref": "embed_default",
+    "stages": [{"name": "load_csv", "type": "csv_loader", "config": {
+        "files": {"**/registry*.csv": "registry", "**/observations*.csv": "observations", "**/narratives*.csv": "narratives"},
+        "encoding": "utf-8-sig", "delimiter": ",", "decimal_separator": ".", "date_formats": ["%Y-%m-%d"],
+        "period_formats": ["%Y-%m", "%Y-Q%q", "%Y"], "null_values": ["", "null", "NULL"], "validation": {}}}],
+}
+ART_PIPE = {
+    "name": "askai_art_pipe", "kind": "document",
+    "stages": [
+        {"name": "parse", "type": "parser", "routes": [{"match": {"extensions": ["docx"]}, "parser": {
+            "provider": "docx", "output": "markdown", "config": {"preserve_headings": True, "preserve_lists": True, "preserve_tables": True}}}]},
+        {"name": "summarize_document", "type": "transformer", "config": {"model_ref": "chat_default", "tasks": [
+            {"name": "summary", "enabled": True, "config": {"initial_prompt": DOC_SUMMARY, "refine_prompt": DOC_SUMMARY, "merge_prompt": DOC_SUMMARY}}]}},
+        {"name": "embed", "type": "embedding", "config": {"model_ref": "embed_default", "chunking": {"chunk_size": 800, "overlap": 120}}},
+    ],
+}
+
+
+def ensure_pipelines(api: Api) -> dict[str, dict]:
+    step("3. Ingestion pipelines (structured: askai_ind_pipe · unstructured: askai_art_pipe)")
+    have = by_name(api.kap_all("pipelines"))
+    out = {}
+    for body in (IND_PIPE, ART_PIPE):
+        p = have.get(body["name"])
+        if p and p.get("is_active", True):
+            if p.get("kind") != body["kind"]:
+                warn(f"{body['name']} exists but is kind {p.get('kind')}, not {body['kind']}: rename or delete it in the console")
+            ok(f"{body['name']} exists (kept as it is: changing a pipeline reprocesses its collections)")
+        else:
+            try:
+                p = api.kap("POST", "pipelines", body)
+                ok(f"{body['name']} created")
+            except ApiError as e:
+                fail(f"{body['name']}: {e}")
+                continue
+        out[body["name"]] = p or {}
+    return out
+
+
+def entity_type(api: Api) -> str:
+    names = [t.get("name") for t in api.kap_all("entity-types")]
+    for n in ("indicator_document_context", "document_group"):
+        if n in names:
+            return n
+    api.kap("POST", "entity-types", {"name": "document_group", "description": "Generic document grouping for agent search", "schema": {"type": "object", "properties": {}}})
+    ok("entity type document_group created (groups each article folder for search)")
+    return "document_group"
+
+
+def ensure_collections(api: Api) -> dict[str, dict]:
+    step("4. Collections (askai_indicators · askai_articles)")
+    have = by_name(api.kap_all("collections"))
+    et = entity_type(api)
+    bodies = [
+        {"name": "askai_indicators", "pipeline_ref": "askai_ind_pipe", "connectors": ["askai_ind_s3"], "sync_strategy": "overwrite", "entity": {"enabled": False}},
+        {"name": "askai_articles", "pipeline_ref": "askai_art_pipe", "connectors": ["askai_art_s3"], "sync_strategy": "overwrite", "entity": {
+            "enabled": True, "entity_type_ref": et,
+            "summary": {"model_ref": "chat_default", "initial_prompt": GROUP_SUMMARY, "refine_prompt": GROUP_SUMMARY, "merge_prompt": GROUP_SUMMARY},
+            "boundary": {"strategy": "folder", "collection_root": "/", "folder_depth": 1, "recursive": False},
+            "identity": {"entity_id_template": "{collection_id}:{relative_folder_path}"}, "metadata": None}},
+    ]
+    out = {}
+    for body in bodies:
+        c = have.get(body["name"])
+        if c and c.get("is_active", True):
+            ok(f"{body['name']} exists (pipeline {c.get('pipeline_ref')}, sources {', '.join(c.get('connectors') or [])})")
+        else:
+            try:
+                c = api.kap("POST", "collections", body)
+                ok(f"{body['name']} created")
+            except ApiError as e:
+                fail(f"{body['name']}: {e}")
+                continue
+        out[body["name"]] = c or {}
+    return out
+
+
+FINAL = {"embedded", "loaded", "validated", "activated"}
+
+
+def file_states(api: Api, cid: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for f in api.kap_all(f"collections/{cid}/files"):
+        s = str(f.get("state") or "unknown")
+        counts[s] = counts.get(s, 0) + 1
+    return counts
+
+
+def ingest(api: Api, pipes: dict[str, dict], colls: dict[str, dict], wait_min: float) -> bool:
+    step("5. Ingestion runs (S3 files → collections)")
+    plan = (("askai_indicators", "askai_ind_pipe", 3), ("askai_articles", "askai_art_pipe", 67))
+    if api.dry:
+        print("      [dry run] would start a run per collection and wait for the files")
+        return False
+    for cname, pname, _ in plan:
+        c, p = colls.get(cname) or {}, pipes.get(pname) or {}
+        if not (c.get("id") and p.get("id")):
+            fail(f"{cname}: collection or pipeline missing")
+            continue
+        try:
+            jobs = api.kap("GET", f"pipelines/{p['id']}/jobs", params={"collection_id": c["id"], "sort": "-created_at", "limit": 5})
+            active = [j for j in (jobs.get("items") or []) if j.get("state") in ("waiting", "running")]
+            if active:
+                ok(f"{cname}: a run is already in progress")
+            else:
+                r = api.kap("POST", f"pipelines/{p['id']}/run", {"collection_id": c["id"]})
+                ok(f"{cname}: run {str(r.get('id', ''))[:8]} started")
+        except ApiError as e:
+            warn(f"{cname}: could not start a run ({e}); the data source's sync (every minute) picks the files up anyway")
+    deadline = time.time() + wait_min * 60
+    print(f"   waiting up to {wait_min:.0f} min for the files (articles are summarised one by one, which takes a while)…")
+    while True:
+        done_all, line = True, []
+        for cname, _, expect in plan:
+            cid = (colls.get(cname) or {}).get("id")
+            if not cid:
+                continue
+            st = file_states(api, cid)
+            total = sum(st.values())
+            final = sum(n for s, n in st.items() if s in FINAL)
+            failed = sum(n for s, n in st.items() if s.startswith("failed"))
+            line.append(f"{cname} {final}/{max(total, expect)} done" + (f", {failed} failed" if failed else ""))
+            if total < expect or final + failed < total:
+                done_all = False
+        print("   " + dt.datetime.now().strftime("%H:%M:%S") + " · " + " · ".join(line))
+        if done_all:
+            ok("ingestion finished")
+            return True
+        if time.time() > deadline:
+            warn("still processing: run the script again later (it skips what exists) to continue with evaluation")
+            return False
+        time.sleep(30)
+
+
+def oxford_tools(api: Api) -> list[str]:
+    """Oxford's tool names as this tenant's agents already use them (e.g. sceai_indicators_oxford)."""
+    names = {t for a in api.kap_all("agents") for t in (a.get("allowed_tools") or []) if "economic" in t.lower()}
+    return sorted(names) or ["EconomicData", "EconomicAnalysis"]
+
+
+def agent_specs(api: Api) -> list[dict]:
+    def a(name: str, desc: str, prompt: str, colls: list[str], tools: list[str], limits: dict = LIMITS) -> dict:
+        return {"name": name, "type": "planner_and_executor", "description": desc, "model_ref": "agent_default",
+                "collections": colls, "system_prompt": prompt, "allowed_tools": tools, **limits}
+    return [
+        a("askai_data_agent", "Ask AI data step: finds the indicators and returns the facts as JSON", DATA_PROMPT, ["askai_indicators"], INDICATOR_TOOLS, DATA_LIMITS),
+        a("askai_composer_agent", "Ask AI composer: writes the answer from the data step's facts", COMPOSER_PROMPT, [], []),
+        a("askai_articles_agent", "Answers from SCEAI's articles", ARTICLES_PROMPT, ["askai_articles"], ["hybrid_search"]),
+        a("askai_about_agent", "Greetings and questions about Ask AI", ABOUT_PROMPT, [], []),
+        a("askai_followup_agent", "Suggests up to three next questions", FOLLOWUP_PROMPT, [], []),
+        a("askai_oxford_agent", "Oxford Economics' view on Qatar's economy", OXFORD_PROMPT, [], oxford_tools(api)),
+    ]
+
+
+def ensure_agents(api: Api) -> bool:
+    step("6. Agents")
+    have = by_name(api.kap_all("agents"))
+    good = True
+    for spec in agent_specs(api):
+        cur = have.get(spec["name"])
+        try:
+            if cur:
+                patch = {k: v for k, v in spec.items() if k not in ("name", "type")}
+                api.kap("PATCH", f"agents/{cur['id']}", patch)
+                ok(f"{spec['name']} updated (prompt, tools, knowledge, limits)")
+            else:
+                api.kap("POST", "agents", spec)
+                ok(f"{spec['name']} created · tools: {', '.join(spec['allowed_tools']) or 'none'}")
+        except ApiError as e:
+            fail(f"{spec['name']}: {e}")
+            good = False
+    return good
+
+
+# ------------------------------------------------------------------ workflows
+def cfg(mode: str, nodes: list, edges: list, np_: dict, pos: dict) -> dict:
+    return {"mode": mode, "limits": {"dur": "10 min", "steps": "12"},
+            "fail": "Validation fails or a step times out: return a template answer",
+            "io": {"in": ["Request", "Chat"], "out": ["Answer", ""]}, "onErr": "Stop and return an explanation",
+            "map": [], "nodes": nodes, "edges": edges, "np": np_, "pos": pos}
+
+
+AGENT_NP = {"timeout": "180 s", "retries": "1"}
+DATA_NP = {"timeout": "240 s", "retries": "1"}
+
+
+def wf_main() -> dict:
+    nodes = [["in", "entry", "Request", "Chat"], ["r1", "router", "Router", "Conditional"],
+             ["a1", "agent", "askai_about_agent", ""], ["a2", "agent", "askai_articles_agent", ""],
+             ["a3", "agent", "askai_data_agent", ""], ["a4", "agent", "askai_composer_agent", ""],
+             ["v1", "review", "Numeric verifier", "Validation"], ["a5", "agent", "askai_followup_agent", ""],
+             ["f1", "fallback", "Out of scope", "Fallback"], ["f2", "fallback", "Not confirmed fallback", "Fallback"],
+             ["out", "output", "Answer", ""]]
+    edges = [["in", "r1", "seq", "", ""],
+             ["r1", "a1", "cond", COND_ABOUT, ""], ["r1", "a2", "cond", COND_ARTICLES, ""],
+             ["r1", "a3", "cond", COND_DATA, ""], ["r1", "f1", "cond", COND_OTHER, ""],
+             ["a3", "a4", "seq", "", ""], ["a4", "v1", "seq", "", ""],
+             ["v1", "out", "seq", "", ""], ["v1", "a5", "seq", "", ""], ["a5", "out", "seq", "", ""],
+             ["a1", "out", "seq", "", ""], ["a2", "out", "seq", "", ""], ["f1", "out", "seq", "", ""], ["f2", "out", "seq", "", ""],
+             ["a1", "f2", "fallback", "step fails", ""], ["a2", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
+             ["a4", "f2", "fallback", "step fails", ""], ["v1", "f2", "fallback", "failed", ""]]
+    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": AGENT_NP, "a2": AGENT_NP, "a3": DATA_NP, "a4": AGENT_NP,
+           # suggestions are optional: a failed follow-up step must not lose the answer
+           "a5": {**AGENT_NP, "onErr": "Continue without this result"},
+           "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback"},
+           "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}}
+    pos = {"in": [8, 220], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "a4": [640, 260], "v1": [860, 260],
+           "a5": [1080, 340], "f1": [420, 400], "f2": [860, 420], "out": [1300, 220]}
+    return {"n": "Ask AI", "purpose": "Answers ASK AI's questions: indicators, articles and questions about the assistant",
+            "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing", nodes, edges, np_, pos)}
+
+
+def wf_combined() -> dict:
+    nodes = [["in", "entry", "Request", "Chat"], ["r1", "router", "Router", "Conditional"],
+             ["a1", "agent", "askai_data_agent", ""], ["a3", "agent", "askai_composer_agent", ""], ["v1", "review", "SCEAI", "Validation"],
+             ["a4", "agent", "askai_articles_agent", ""], ["a5", "agent", "askai_about_agent", ""],
+             ["ox", "agent", "askai_oxford_agent", ""],
+             ["f2", "fallback", "SCEAI not confirmed", "Fallback"], ["f3", "fallback", "Out of scope", "Fallback"],
+             ["out", "output", "Answer", ""]]
+    # the SCEAI edges into the answer come before Oxford's, so SCEAI's part is first
+    edges = [["in", "r1", "seq", "", ""], ["in", "ox", "par", "", ""],
+             ["r1", "a1", "cond", COND_DATA, ""], ["r1", "a4", "cond", COND_ARTICLES, ""],
+             ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
+             ["a1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
+             ["v1", "out", "seq", "", ""], ["a4", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
+             ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["ox", "out", "seq", "", ""],
+             ["a1", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
+             ["v1", "f2", "fallback", "failed", ""], ["a4", "f2", "fallback", "step fails", ""], ["a5", "f2", "fallback", "step fails", ""]]
+    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": DATA_NP, "a3": AGENT_NP, "a4": AGENT_NP, "a5": AGENT_NP,
+           "ox": {**AGENT_NP, "onErr": "Continue without this result"},
+           "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback"},
+           "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
+    pos = {"in": [8, 220], "r1": [200, 160], "a1": [420, 60], "a3": [640, 60], "v1": [860, 60], "a4": [420, 160], "a5": [420, 250],
+           "f3": [420, 340], "f2": [860, 200], "ox": [420, 460], "out": [1080, 220]}
+    return {"n": "Ask AI combined", "purpose": "SCEAI's answer and Oxford Economics' view side by side",
+            "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing · Parallel", nodes, edges, np_, pos)}
+
+
+def wf_oxford() -> dict:
+    nodes = [["in", "entry", "Request", "Chat"], ["ox", "agent", "askai_oxford_agent", ""],
+             ["f1", "fallback", "Oxford unavailable", "Fallback"], ["out", "output", "Answer", ""]]
+    edges = [["in", "ox", "seq", "", ""], ["ox", "out", "seq", "", ""], ["ox", "f1", "fallback", "step fails", ""], ["f1", "out", "seq", "", ""]]
+    np_ = {"ox": AGENT_NP, "f1": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT}}
+    pos = {"in": [8, 120], "ox": [240, 120], "f1": [480, 240], "out": [720, 120]}
+    return {"n": "Ask AI Oxford", "purpose": "Oxford Economics' view only", "entry": "Chat", "evSets": [], "dis": None, "thr": {},
+            "cfg": cfg("Sequential", nodes, edges, np_, pos)}
+
+
+def canon(x: Any) -> str:
+    return json.dumps(x, sort_keys=True, ensure_ascii=False)
+
+
+def ensure_workflow(api: Api, wf_id: str, spec: dict, publish: bool) -> str | None:
+    """Create the workflow, or add a version when the graph changed. Returns the version to evaluate."""
+    new_cfg = spec.pop("cfg")
+    now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        cur = api.plat("GET", f"workflows/{wf_id}")
+    except ApiError as e:
+        if e.status != 404:
+            fail(f"{wf_id}: {e}")
+            return None
+        cur = None
+    st = "Published" if publish else "Draft"
+    if not cur:
+        doc = {**spec, "vers": [{"v": "v1", "st": st, "at": now, "by": "setup_sceai_askai", "note": "Created by the setup script", "cfg": new_cfg}]}
+        api.plat("PUT", f"workflows/{wf_id}", {"doc": doc})
+        ok(f"{wf_id} created · v1 {st}")
+        return "v1"
+    doc = cur.get("doc") or {}
+    vers = doc.get("vers") or []
+    if vers and canon(vers[0].get("cfg")) == canon(new_cfg):
+        if publish and vers[0].get("st") != "Published":
+            for v in vers:
+                if v.get("st") == "Published":
+                    v["st"] = "Superseded"
+            vers[0]["st"] = "Published"
+            api.plat("PUT", f"workflows/{wf_id}", {"doc": doc})
+            ok(f"{wf_id} unchanged · {vers[0]['v']} published")
+        else:
+            ok(f"{wf_id} unchanged · {vers[0].get('v')} {vers[0].get('st')}")
+        return vers[0].get("v")
+    n = max([int(str(v.get("v", "v0"))[1:] or 0) for v in vers if str(v.get("v", "")).startswith("v") and str(v.get("v"))[1:].isdigit()] or [0]) + 1
+    if publish:
+        for v in vers:
+            if v.get("st") == "Published":
+                v["st"] = "Superseded"
+    vers.insert(0, {"v": f"v{n}", "st": st, "at": now, "by": "setup_sceai_askai", "note": "Updated by the setup script", "cfg": new_cfg})
+    doc.update({k: v for k, v in spec.items() if k not in ("evSets", "thr")})
+    doc["vers"] = vers
+    api.plat("PUT", f"workflows/{wf_id}", {"doc": doc})
+    ok(f"{wf_id} changed · v{n} {st}")
+    return f"v{n}"
+
+
+def ensure_workflows(api: Api, publish: bool) -> dict[str, str]:
+    step("7. Agent workflows (askai_workflow · askai_combined · askai_oxford)")
+    out = {}
+    for wf_id, spec in (("askai_workflow", wf_main()), ("askai_combined", wf_combined()), ("askai_oxford", wf_oxford())):
+        try:
+            v = ensure_workflow(api, wf_id, spec, publish)
+            if v:
+                out[wf_id] = v
+        except ApiError as e:
+            fail(f"{wf_id}: {e}")
+    return out
+
+
+def smoke_test(api: Api) -> None:
+    step("8. Test run: \"What is the latest inflation rate?\" through askai_workflow")
+    try:
+        run = api.plat("POST", "workflow-runs", {"workflow_id": "askai_workflow", "input": "What is the latest inflation rate?",
+                                                 "trigger": "test", "created_by": "setup_sceai_askai"})
+        deadline = time.time() + 300
+        while run.get("status") not in ("succeeded", "failed", "cancelled") and time.time() < deadline:
+            time.sleep(3)
+            run = api.plat("GET", f"workflow-runs/{run['id']}")
+        if run.get("status") == "succeeded":
+            time.sleep(3)
+            full = api.plat("GET", f"workflow-runs/{run['id']}", params={"include": "data"})
+            o = full.get("outcome") or {}
+            tools = [t.get("tool") for s in ((o.get("data") or {}).get("steps") or []) for t in s.get("tools") or []]
+            ok(f"run {run['id'][:8]} succeeded · by {', '.join(o.get('by') or [])} · verified {o.get('verified')}")
+            print("   answer: " + (full.get("answer") or "").strip().replace("\n", " ")[:300])
+            if tools:
+                ok(f"tool results recorded: {', '.join(dict.fromkeys(tools))}")
+            else:
+                warn("no tool results in the trace: charts and the facts panel need agent_default to go through platform-gateway (see step 1)")
+        else:
+            fail(f"run {run.get('id', '')[:8]} {run.get('status')}: {run.get('error') or ''}")
+            for s in run.get("steps") or []:
+                if s.get("status") == "failed":
+                    print(f"      step {s.get('label')}: {s.get('note') or ''}")
+    except ApiError as e:
+        fail(str(e))
+
+
+# ------------------------------------------------------------------ evaluation
+def cases_from_csv(path: pathlib.Path) -> list[dict]:
+    split = lambda s: [x.strip() for x in (s or "").split(";") if x.strip()]
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        return [{"question": r["question"].strip(), "expected": (r.get("expected") or "").strip(),
+                 "must_include": split(r.get("must_include")), "must_not_include": split(r.get("must_not_include")),
+                 "tags": split(r.get("tags"))[:10]} for r in csv.DictReader(f) if (r.get("question") or "").strip()]
+
+
+def evaluate(api: Api, versions: dict[str, str], wait_min: float, gate: float) -> None:
+    step("9. Evaluation")
+    sets = (("Ask AI · questions", "eval_askai_workflow.csv", "askai_workflow"),
+            ("Ask AI · SCEAI and Oxford", "eval_askai_combined.csv", "askai_combined"))
+    have = {s.get("name"): s for s in (api.plat("GET", "eval-sets").get("items") or [])}
+    runs = []
+    for name, file, wf in sets:
+        path = HERE / "samples" / "askai_poc" / file
+        if wf not in versions:
+            warn(f"{name}: workflow {wf} missing, skipped")
+            continue
+        if not path.is_file():
+            warn(f"{name}: {path} not found, skipped")
+            continue
+        cases = cases_from_csv(path)
+        try:
+            if name in have:
+                api.plat("POST", f"eval-sets/{have[name]['id']}/cases", {"cases": cases, "replace": True})
+                sid = have[name]["id"]
+                ok(f"test set \"{name}\" updated · {len(cases)} questions")
+            else:
+                sid = api.plat("POST", "eval-sets", {"name": name, "description": f"From samples/askai_poc/{file}", "cases": cases}).get("id")
+                ok(f"test set \"{name}\" created · {len(cases)} questions")
+            if api.dry:
+                continue
+            r = api.plat("POST", "eval-runs", {"set_id": sid, "workflow_id": wf, "version": versions[wf], "label": "setup_sceai_askai",
+                                                "judge": True, "min_correctness": 3, "min_grounding": 0, "parallel": 2})
+            runs.append((name, wf, r["id"]))
+            ok(f"evaluation of {wf} {versions[wf]} started · run {r['id'][:8]}")
+        except ApiError as e:
+            fail(f"{name}: {e}")
+    if not runs or wait_min <= 0:
+        if runs:
+            print("   follow the runs in the console: Agent Factory · Evaluations")
+        return
+    print(f"   waiting up to {wait_min:.0f} min for the evaluation runs (each question is a full workflow run)…")
+    deadline, left = time.time() + wait_min * 60, list(runs)
+    while left and time.time() < deadline:
+        time.sleep(30)
+        for item in list(left):
+            name, wf, rid = item
+            r = api.plat("GET", f"eval-runs/{rid}")
+            s = r.get("summary") or {}
+            if r.get("status") in ("succeeded", "failed", "cancelled"):
+                left.remove(item)
+                pr = s.get("pass_rate")
+                verdict = "passes" if pr is not None and pr >= gate else "below"
+                (ok if verdict == "passes" else warn)(f"{wf}: {r.get('status')} · {s.get('passed')}/{s.get('done')} passed · pass rate "
+                                                       f"{(pr or 0) * 100:.0f}% ({verdict} the {gate * 100:.0f}% gate)")
+            else:
+                print(f"   {dt.datetime.now():%H:%M:%S} · {wf}: {s.get('done') or 0}/{s.get('total') or '?'} questions")
+    for name, wf, rid in left:
+        warn(f"{wf}: evaluation still running (run {rid[:8]}); see Agent Factory · Evaluations")
+
+
+# ------------------------------------------------------------------ main
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Set up Ask AI in the SCEAI tenant (S3 → pipelines → collections → agents → workflows → evaluation).")
+    ap.add_argument("--url", default="http://127.0.0.1:8180", help="platform-api base URL")
+    ap.add_argument("--env", default=str(HERE / ".env"), help="platform-api .env (API key, S3 keys)")
+    ap.add_argument("--key", help="platform API key (default: first of PLATFORM_API_KEYS)")
+    ap.add_argument("--tenant", default=SCEAI, help="KAP tenant id (default: SCEAI)")
+    ap.add_argument("--s3-endpoint", help="S3 endpoint as KAP sees it (default: PLATFORM_S3_KAP_URL, PLATFORM_S3_URL, http://s3:9000)")
+    ap.add_argument("--s3-access-key")
+    ap.add_argument("--s3-secret-key")
+    ap.add_argument("--draft", action="store_true", help="leave new workflow versions as Draft (Ask AI then runs the newest version anyway)")
+    ap.add_argument("--ingest-wait", type=float, default=45, help="minutes to wait for ingestion (default 45)")
+    ap.add_argument("--eval-wait", type=float, default=60, help="minutes to wait for evaluation runs (0 = start them and exit)")
+    ap.add_argument("--gate", type=float, default=0.8, help="pass rate reported as the publish gate (default 0.8)")
+    ap.add_argument("--skip-eval", action="store_true")
+    ap.add_argument("--dry-run", action="store_true", help="only read; print what would be created")
+    a = ap.parse_args()
+
+    env = read_env(pathlib.Path(a.env).expanduser())
+    key = a.key
+    if not key:
+        try:
+            keys = json.loads(env.get("PLATFORM_API_KEYS", "[]"))
+            key = keys[0] if keys else ""
+        except (ValueError, IndexError):
+            key = ""
+    if not key:
+        print(f"No platform API key: pass --key or set PLATFORM_API_KEYS in {a.env}")
+        return 2
+    endpoint = a.s3_endpoint or env.get("PLATFORM_S3_KAP_URL") or env.get("PLATFORM_S3_URL") or "http://s3:9000"
+    ak = a.s3_access_key or env.get("PLATFORM_S3_ACCESS_KEY", "")
+    sk = a.s3_secret_key or env.get("PLATFORM_S3_SECRET_KEY", "")
+
+    api = Api(a.url, key, a.tenant, a.dry_run)
+    print(f"Ask AI setup · tenant {a.tenant} · platform {a.url}{' · DRY RUN' if a.dry_run else ''}")
+    try:
+        api.plat("GET", "workflows")
+    except ApiError as e:
+        print(f"platform-api refused the tenant: {e}\n(Is the tenant in config/tenants.yaml, and is the key right?)")
+        return 2
+
+    if not check_models(api):
+        print("\nStopped: add the missing model providers first.")
+        return 1
+    ensure_connectors(api, endpoint, ak, sk)
+    pipes = ensure_pipelines(api)
+    colls = ensure_collections(api)
+    ingested = ingest(api, pipes, colls, a.ingest_wait)
+    agents_ok = ensure_agents(api)
+    versions = ensure_workflows(api, publish=not a.draft)
+    if not a.dry_run and agents_ok and "askai_workflow" in versions:
+        smoke_test(api)
+    if a.skip_eval:
+        pass
+    elif not ingested and not a.dry_run:
+        warn("evaluation skipped: the data is not fully ingested yet. Run the script again when it is.")
+    else:
+        evaluate(api, versions, a.eval_wait, a.gate)
+
+    print(f"""
+== Next: point Ask AI at this tenant
+   In the Ask AI .env:  KAP_TENANT_ID={a.tenant}
+                        KAP_WORKFLOW_ID=askai_workflow
+                        KAP_COMBINED_WORKFLOW_ID=askai_combined
+                        KAP_OXFORD_WORKFLOW_ID=askai_oxford
+   then restart the Ask AI API container.""")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
