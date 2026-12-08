@@ -11,6 +11,8 @@ import asyncpg
 
 from .. import queue
 from .. import store as kap_store
+from ..pgsource.secrets import SecretBox
+from ..pgsource.source import SourceParams, open_source
 from ..traces.build import Trace, build_trace
 from .graph import Step
 
@@ -169,6 +171,23 @@ class WfStore:
         row = await self.pool.fetchrow(
             "select n, text from prompt_version where tenant_id = $1 and agent = $2 order by n desc limit 1", tenant_id, agent.strip().lower())
         return (row["n"], row["text"]) if row else None
+
+    async def catalogue_rows(self, tenant_id: str, source_name: str, secret_key: str, detail_ids: list[str]) -> list[dict[str, Any]] | None:
+        """SCEAI's catalogue rows (indicator_details) for these detail ids, read through the tenant's PostgreSQL
+        source of that name (read-only session, the export's timeouts). None when no such source exists."""
+        src = await self.pool.fetchrow(
+            "select host, port, database, username, password_enc, sslmode from pg_source where tenant_id = $1 and name = $2", tenant_id, source_name)
+        if src is None:
+            return None
+        password = SecretBox(secret_key).decrypt(src["password_enc"]) if src["password_enc"] else None
+        params = SourceParams(src["host"], int(src["port"]), src["database"], src["username"], password, src["sslmode"])
+        async with open_source(params) as session:
+            rows = await session.fetch(
+                """select indicator_detail_id, published_detail_id, unit_en, unit_ar, format, definition_en, definition_ar
+                     from indicator_details
+                    where lower(indicator_detail_id) = any($1::text[]) or lower(published_detail_id) = any($1::text[])""",
+                [d.lower() for d in detail_ids])
+        return [dict(r) for r in rows]
 
     async def trace(self, job_id: str) -> Trace | None:
         job = await kap_store.get_job(self.pool, job_id)

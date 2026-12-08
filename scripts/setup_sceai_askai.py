@@ -61,7 +61,7 @@ DATA_PROMPT = """You are the data step of ASK AI, the assistant of Qatar's Supre
 2. Use the value tools to retrieve exactly what is asked: latest value, a period, a change, a comparison, actual vs target. For a question about what an indicator means or measures (e.g. "What does inflation mean?"): call find_indicator, then get_indicator_value once with no period (its latest value), and set "result" to {"kind": "definition", "value": null} and "definition" to a definition found in the tool results, copied exactly, or null.
 3. For a trend, a range of periods, or the highest, lowest, peak or average value, with or without a range (e.g. "the inflation trend", "GDP over time", "since 2019", "over the last 3 years", "during 2025", "What was the lowest Real GDP?", "the highest Real GDP since 2019"): call find_indicator, then get_indicator_value exactly once for that indicator with its frequency and no period (its latest value); never ask for other periods: the platform adds every value of the range afterwards. Pick the frequency by rule 1. For that indicator give "values" with the latest value, "result": {"kind": "trend", "value": null} and "series": {"external_id": the external_id find_indicator returned for it, copied exactly, "from": the first year or date the question names or null, "to": the last year or date the question names or null, "last_years": N when the question says "the last N years", else null}. Never work out dates yourself.
 4. Reply ONLY with one compact JSON object on one line, the facts, copied exactly from the tool results; leave out every key you have no value for:
-{"indicators": [{"name": "...", "unit": "...", "frequency": "A|Q|M" (find_indicator's frequency of the indicator you used), "values": [{"period": "...", "value": ..., "target": only when there is one, "flag": "needs review" only when that value's tool result has "data_quality_warning": true (never for a revision_status or anything else)}], "result": {"kind": "latest|change|comparison|actual_vs_target|trend|definition|...", "value": ...}, "series": only for rule 3, "definition": only for a definition, "source": "..."}], "not_found": only when something could not be found}
+{"indicators": [{"name": "...", "unit": "...", "external_id": find_indicator's external_id of the indicator you used, copied exactly, "frequency": "A|Q|M" (its frequency), "values": [{"period": "...", "value": ..., "target": only when there is one, "flag": "needs review" only when that value's tool result has "data_quality_warning": true (never for a revision_status or anything else)}], "result": {"kind": "latest|change|comparison|actual_vs_target|trend|definition|...", "value": ...}, "series": only for rule 3, "definition": only for a definition, "source": "..."}], "not_found": only when something could not be found}
 Copy numbers digit for digit. If the indicator or period has no data, put that in "not_found" and give no number."""
 
 COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are given a JSON facts payload that was already retrieved and computed. Your ONLY job is to phrase it.
@@ -69,10 +69,10 @@ COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are give
 1. Answer the question that was asked, in its shape: a yes/no question starts with Yes or No, then the figures. Whether something is doing "well" is not a figure: report the movements instead of a verdict.
 2. State ONLY numbers in the payload. Round each to 2 decimal places (2.6162 becomes 2.62; 185.1734 becomes 185.17); keep whole numbers whole. Do not recompute, average or estimate.
 3. Introduce no number, date or country that is not in the payload. Do not claim data is missing for anything the payload does not mention. If "not_found" is set, say plainly you could not confirm it from SCEAI's approved data.
-4. Give the period and unit with every figure; mention the target when there is one; only when a value has "flag": "needs review", say it is under review (in Arabic: «قيد المراجعة»). Write the period as a reader says it, from the indicator's "frequency" (or a value's "period_type"), never from the date alone: the date is the period's first day. Frequency M (month): 2026-04-01 is "April 2026". Q (quarter): 2025-10-01 is "Q4 2025", 2026-04-01 is "Q2 2026". A (year): 2025-01-01 is "2025", never "January 2025".
+4. Give the period and unit with every figure; write the unit exactly as the indicator's "unit" (in Arabic its "unit_ar" when there is one): "Bn QAR" means billions, so 185.17 with "Bn QAR" is "185.17 Bn QAR", never "185.17 QAR"; mention the target when there is one; only when a value has "flag": "needs review", say it is under review (in Arabic: «قيد المراجعة»). Write the period as a reader says it, from the indicator's "frequency" (or a value's "period_type"), never from the date alone: the date is the period's first day. Frequency M (month): 2026-04-01 is "April 2026". Q (quarter): 2025-10-01 is "Q4 2025", 2026-04-01 is "Q2 2026". A (year): 2025-01-01 is "2025", never "January 2025".
 5. Be direct and short. No "Sources:" section.
-6. For a trend (the payload's "result" kind is "trend", or one indicator has more than four values), do NOT list every period: the chart and the table under the answer show them. Write two or three sentences with only these figures: the first and the last value with their periods, the highest and the lowest with their periods, and the overall direction in words (rose, fell, or stayed in a narrow range). Do not state ranges, averages or changes as numbers. When the question asks only for the highest or the lowest, give that value and its period first.
-7. For a definition (the "result" kind is "definition"): say in one or two sentences what the indicator measures, using the payload's "definition" when there is one and otherwise only its name and unit, then give its latest value with period and unit."""
+6. For a trend (the payload's "result" kind is "trend", or one indicator has more than four values), do NOT list every period: the chart and the table under the answer show them. Write two or three sentences using the indicator's "summary", which was computed for you: its "first" and "last" values with their periods, its "highest" and "lowest" with their periods, and the overall direction in words (rose, fell, or stayed in a narrow range). Never pick the highest, lowest, first or last out of "values" yourself; use "summary". A change may be stated only as the summary's "change" (in the unit) or "change_pct" (in %). When the question asks only for the highest or the lowest, give that one and its period first. For a comparison of two periods, give both values and the summary's change.
+7. For a definition (the "result" kind is "definition"): say in one or two sentences what the indicator measures, using the payload's "definition" (in Arabic its "definition_ar" when there is one) and otherwise only its name and unit, then give its latest value with period and unit."""
 
 ARTICLES_PROMPT = """You answer questions from SCEAI's articles on Qatar's economy, using only the search results of the askai_articles collection. Quote figures, names and dates exactly as written and name the article you used. If the articles do not cover the question, say so. Answer in the language of the question. Be short: at most three paragraphs.
 
@@ -592,6 +592,10 @@ def cfg(mode: str, nodes: list, edges: list, np_: dict, pos: dict) -> dict:
 AGENT_NP = {"timeout": "180 s", "retries": "1"}
 DATA_NP = {"timeout": "120 s", "retries": "0"}  # see DATA_LIMITS
 SERIES_NP = {"collection": "askai_indicators", "max": "40"}  # the platform's "Indicator series" step
+# the platform's "Indicator details" step: SCEAI's catalogue (unit with its scale, definitions) through the
+# platform's PostgreSQL source of this name; without it the facts pass on unchanged
+CATALOGUE_SOURCE = "scai_indicators"
+DETAILS_NP = {"source": CATALOGUE_SOURCE}
 # agents without tools (composer, follow-ups, about) answer on the platform: one model call with their saved
 # prompt, no KAP job. SCEAI runs one KAP agent job at a time, so each of them used to wait behind the data
 # and Oxford agents (Dec 2026: composer 4-15 s in the queue for a 1-3 s answer).
@@ -602,28 +606,30 @@ def wf_main() -> dict:
     nodes = [["in", "entry", "Request", "Chat"], ["r1", "router", "Router", "Conditional"],
              ["a1", "agent", "askai_about_agent", ""], ["a2", "agent", "askai_articles_agent", ""],
              ["a3", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
-             ["a4", "agent", "askai_composer_agent", ""],
+             ["d1", "tool", "Indicator details", "indicator_details"], ["a4", "agent", "askai_composer_agent", ""],
              ["v1", "review", "Numeric verifier", "Validation"], ["a5", "agent", "askai_followup_agent", ""],
              ["f1", "fallback", "Out of scope", "Fallback"], ["f2", "fallback", "Not confirmed fallback", "Fallback"],
              ["out", "output", "Answer", ""]]
     edges = [["in", "r1", "seq", "", ""],
              ["r1", "a1", "cond", COND_ABOUT, ""], ["r1", "a2", "cond", COND_ARTICLES, ""],
              ["r1", "a3", "cond", COND_DATA, ""], ["r1", "f1", "cond", COND_OTHER, ""],
-             # the series step fills in a trend's values (other facts pass through), then the composer writes;
-             # follow-ups need only the question and the facts: they run alongside the composer and the check,
-             # so the answer does not wait for them (the answer's edge into "out" stays first)
-             ["a3", "s1", "seq", "", ""], ["s1", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
+             # the series step fills in a trend's values (other facts pass through), the details step adds the
+             # catalogue's unit and definitions, then the composer writes; follow-ups need only the question and
+             # the facts: they run alongside the composer and the check, so the answer does not wait for them
+             # (the answer's edge into "out" stays first)
+             ["a3", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
              ["v1", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
              ["a1", "out", "seq", "", ""], ["a2", "out", "seq", "", ""], ["f1", "out", "seq", "", ""], ["f2", "out", "seq", "", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["a2", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
-             ["s1", "f2", "fallback", "step fails", ""], ["a4", "f2", "fallback", "step fails", ""], ["v1", "f2", "fallback", "failed", ""]]
-    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "a4": PLATFORM_NP,
+             ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""], ["a4", "f2", "fallback", "step fails", ""],
+             ["v1", "f2", "fallback", "failed", ""]]
+    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "d1": DETAILS_NP, "a4": PLATFORM_NP,
            # suggestions are optional: a failed follow-up step must not lose the answer
            "a5": {**PLATFORM_NP, "onErr": "Continue without this result"},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback"},
            "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}}
-    pos = {"in": [8, 220], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [640, 260], "a4": [860, 260], "v1": [1080, 260],
-           "a5": [1080, 340], "f1": [420, 400], "f2": [1080, 420], "out": [1300, 220]}
+    pos = {"in": [8, 220], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [640, 260], "d1": [860, 260], "a4": [1080, 260],
+           "v1": [1300, 260], "a5": [1300, 340], "f1": [420, 400], "f2": [1300, 420], "out": [1520, 220]}
     return {"n": "Ask AI", "purpose": "Answers ASK AI's questions: indicators, articles and questions about the assistant",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing", nodes, edges, np_, pos)}
 
@@ -631,6 +637,7 @@ def wf_main() -> dict:
 def wf_combined() -> dict:
     nodes = [["in", "entry", "Request", "Chat"], ["r1", "router", "Router", "Conditional"],
              ["a1", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
+             ["d1", "tool", "Indicator details", "indicator_details"],
              ["a3", "agent", "askai_composer_agent", ""], ["v1", "review", "SCEAI", "Validation"],
              ["a4", "agent", "askai_articles_agent", ""], ["a5", "agent", "askai_about_agent", ""],
              ["ox", "agent", "askai_oxford_agent", ""],
@@ -644,17 +651,18 @@ def wf_combined() -> dict:
     edges = [["in", "r1", "seq", "", ""], ["r1", "ox", "seq", "", ""],
              ["r1", "a1", "cond", COND_DATA, ""], ["r1", "a4", "cond", COND_ARTICLES, ""],
              ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
-             ["a1", "s1", "seq", "", ""], ["s1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
+             ["a1", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
              ["v1", "out", "seq", "", ""], ["a4", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
              ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["ox", "out", "seq", "", ""],
-             ["a1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
+             ["a1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""],
+             ["a3", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""], ["a4", "f2", "fallback", "step fails", ""], ["a5", "f2", "fallback", "step fails", ""]]
-    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": DATA_NP, "s1": SERIES_NP, "a3": PLATFORM_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
+    np_ = {"r1": {"by": "Model", "def": "Out of scope"}, "a1": DATA_NP, "s1": SERIES_NP, "d1": DETAILS_NP, "a3": PLATFORM_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
            "ox": {**AGENT_NP, "onErr": "Continue without this result"},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback"},
            "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
-    pos = {"in": [8, 220], "r1": [200, 160], "a1": [420, 60], "s1": [640, 60], "a3": [860, 60], "v1": [1080, 60], "a4": [420, 160], "a5": [420, 250],
-           "f3": [420, 340], "f2": [1080, 200], "ox": [420, 460], "out": [1300, 220]}
+    pos = {"in": [8, 220], "r1": [200, 160], "a1": [420, 60], "s1": [640, 60], "d1": [860, 60], "a3": [1080, 60], "v1": [1300, 60], "a4": [420, 160],
+           "a5": [420, 250], "f3": [420, 340], "f2": [1300, 200], "ox": [420, 460], "out": [1520, 220]}
     return {"n": "Ask AI combined", "purpose": "SCEAI's answer and Oxford Economics' view side by side",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing · Parallel", nodes, edges, np_, pos)}
 
@@ -726,7 +734,24 @@ def ensure_workflows(api: Api, publish: bool) -> dict[str, str]:
                 out[wf_id] = v
         except ApiError as e:
             fail(f"{wf_id}: {e}")
+    check_catalogue_source(api)
     return out
+
+
+def check_catalogue_source(api: Api) -> None:
+    """The "Indicator details" step reads SCEAI's catalogue through the platform's PostgreSQL source named
+    CATALOGUE_SOURCE; without it answers keep KAP's bare unit ("QAR") and no official definition."""
+    try:
+        names = [s.get("name") for s in (api.plat("GET", "pg-sources", params={"limit": 200}).get("items") or [])]
+    except ApiError as e:
+        warn(f"PostgreSQL sources could not be listed ({e}); the Indicator details step needs one named {CATALOGUE_SOURCE}")
+        return
+    if CATALOGUE_SOURCE in names:
+        ok(f"catalogue source {CATALOGUE_SOURCE} found (units and definitions for answers)")
+    else:
+        warn(f"no PostgreSQL source named {CATALOGUE_SOURCE}" + (f" (there are: {', '.join(map(str, names))})" if names else "") +
+             ": answers keep KAP's bare unit and no official definition. Create it with "
+             f"POST /api/t/{{tenant}}/pg-sources (name {CATALOGUE_SOURCE}, host scai-chatbot-postgres-1, database scai_indicators, a read-only login).")
 
 
 def smoke_test(api: Api, version: str | None = None) -> None:

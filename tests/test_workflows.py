@@ -708,3 +708,38 @@ def test_platform_step_retries_a_reply_in_chinese(env):
     assert len(good) == 1 and "after 1 retry" in good[0]["note"]
     # the other got Chinese twice: it fails (here: the optional step continues without it, or the writer stops the run)
     assert "not in the user's language" in bad[0]["note"]
+
+
+# ---------------------------------------------------------------- indicator details (SCEAI's catalogue)
+DETAILS = cfg(
+    [["in", "entry", "", ""], ["a", "agent", "ind_agent", ""], ["d", "tool", "Indicator details", "indicator_details"], ["b", "agent", "writer", ""], ["out", "output", "", ""]],
+    [["in", "a", "seq", "", ""], ["a", "d", "seq", "", ""], ["d", "b", "seq", "", ""], ["b", "out", "seq", "", ""]],
+    np={"d": {"source": "scai_indicators"}},
+)
+GDP_FACTS = '{"indicators": [{"name": "Real GDP", "unit": "QAR", "external_id": "' + GDP + '", "values": [{"period": "2025-10-01", "value": "185.17"}]}]}'
+GDP_ROW = {"indicator_detail_id": "fc6dccb5-e101-48bd-6a30-08dea2389ab1", "published_detail_id": None, "unit_en": "QAR", "unit_ar": "ريال قطري",
+           "format": "bn0.0", "definition_en": "Gross domestic product at constant prices.", "definition_ar": None}
+
+
+def details_run(env):
+    run = start(env, DETAILS)
+    tick(env, run["id"])
+    env["kap"].finish("ind_agent", GDP_FACTS)
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    return next(s for s in r["steps"] if s["node_id"] == "d"), env["kap"].open_jobs("writer")[0]["user_prompt"]
+
+
+def test_indicator_details_adds_the_catalogue_unit(env):
+    env["db"]["catalogue"] = {"scai_indicators": [GDP_ROW]}
+    d, prompt = details_run(env)
+    assert d["status"] == "done" and d["note"] == "Real GDP: unit Bn QAR, definition (from SCEAI's catalogue)"
+    assert '"unit": "Bn QAR"' in prompt and "Gross domestic product at constant prices." in prompt
+
+
+def test_indicator_details_never_fails_the_run(env):
+    d, prompt = details_run(env)  # no source of that name
+    assert d["status"] == "done" and d["output"] == GDP_FACTS and d["note"] == "No PostgreSQL source named scai_indicators in the platform; passed on unchanged."
+    env["db"]["catalogue"] = {"scai_indicators": OSError("connection refused")}
+    d, _ = details_run(env)
+    assert d["status"] == "done" and d["output"] == GDP_FACTS and "could not be read (OSError: connection refused)" in d["note"]

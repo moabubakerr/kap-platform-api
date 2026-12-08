@@ -62,3 +62,18 @@ def test_numbers_check_in_code():
     assert decide.check_numbers("Over the last 3 years it rose.", "the last 3 years", "")[0]  # from the question
     assert decide.check_numbers("No figures here.", "", "") == (True, "the answer states no figures")
     assert decide.check_numbers("It was 1.5.", "", "id 1" + "9" * 40)[0] is False  # long digit runs do not break the check
+
+
+def test_series_summary_is_computed_not_picked():
+    years = [("2019", "671.932132"), ("2020", "648.027447"), ("2021", "658.569862"), ("2025", "736.638")]
+    obs = [{"period_start": f"{y}-01-01", "period_type": "year", "value": v} for y, v in years]
+    s = series.summary_of(obs)
+    assert s["first"] == {"period": "2019-01-01", "value": "671.932132"} and s["last"] == {"period": "2025-01-01", "value": "736.638"}
+    assert s["highest"]["period"] == "2025-01-01" and s["lowest"] == {"period": "2020-01-01", "value": "648.027447"}
+    assert s["change"] == "64.705868" and s["change_pct"] == "9.63"
+    assert series.summary_of(obs[:1]) is None
+    out, _ = series.fill(facts({"external_id": EXT}), {EXT: OBS})
+    assert out["indicators"][0]["summary"]["change"] == "15" and out["indicators"][0]["summary"]["change_pct"] == "15"
+    # the summary's figures pass the numeric check when the composer copies them
+    ok, _ = decide.check_numbers("Real GDP rose by 64.71 Bn QAR (9.63%) from 671.93 in 2019 to 736.64 in 2025.", "", json.dumps(s))
+    assert ok

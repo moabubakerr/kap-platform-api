@@ -99,6 +99,15 @@ class MemoryWfStore:
     async def trace(self, job_id):
         return None
 
+    async def catalogue_rows(self, tenant_id, source_name, secret_key, detail_ids):
+        """db["catalogue"]: {source name: rows, or an exception to raise}; a missing name = no such source."""
+        rows = self.db.setdefault("catalogue", {}).get(source_name)
+        if isinstance(rows, Exception):
+            raise rows
+        if rows is None:
+            return None
+        return [r for r in rows if str(r.get("indicator_detail_id")).lower() in detail_ids or str(r.get("published_detail_id")).lower() in detail_ids]
+
     async def latest_prompt(self, tenant_id, agent):
         versions = self.db.setdefault("prompts", {}).get(agent.strip().lower()) or []
         return (len(versions), versions[-1]) if versions else None

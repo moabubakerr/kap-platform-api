@@ -28,7 +28,7 @@ OPEN = ("pending",)
 BUSY = ("running", "waiting")
 
 # tool steps the platform runs itself (a node's sub field names one); any other tool runs inside a KAP agent
-PLATFORM_TOOLS = {"indicator_series": "Indicator series"}
+PLATFORM_TOOLS = {"indicator_series": "Indicator series", "indicator_details": "Indicator details"}
 
 CHECKS = {
     "Numbers match the source data": "Every number in the answer appears in, or follows directly from, the results of the earlier steps.",

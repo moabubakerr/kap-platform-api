@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Mapping
 
 MAX_POINTS = 40  # the newest values of a long series; the chart and the composer need no more
@@ -108,6 +109,34 @@ def values_of(rows: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
              "flag": "needs review" if o.get("status") == "needs_review" else None} for o in rows]
 
 
+def summary_of(rows: list[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """First, last, highest, lowest and the change first → last, computed here so the composer only copies
+    them (a model picking the highest out of a list is a model choosing a number). Values stay KAP's strings;
+    the change is exact, its percentage rounded to 2 decimals. None for fewer than two values."""
+    pts = []
+    for o in rows:
+        try:
+            pts.append((str(o["period_start"])[:10], str(o["value"]), Decimal(str(o["value"]))))
+        except (InvalidOperation, KeyError):
+            continue
+    if len(pts) < 2:
+        return None
+    point = lambda p: {"period": p[0], "value": p[1]}  # noqa: E731
+    first, last = pts[0], pts[-1]
+    out: dict[str, Any] = {"first": point(first), "last": point(last),
+                           "highest": point(max(pts, key=lambda p: p[2])), "lowest": point(min(pts, key=lambda p: p[2])),
+                           "change": _plain(last[2] - first[2])}
+    if first[2] != 0:
+        out["change_pct"] = _plain(((last[2] - first[2]) / abs(first[2]) * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    return out
+
+
+def _plain(d: Decimal) -> str:
+    """A decimal without exponent notation or trailing zeros: 64.705868, 9.63, 12."""
+    s = format(d, "f")
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
 def fill(facts: Mapping[str, Any], fetched: Mapping[str, list[Mapping[str, Any]]], max_points: int = MAX_POINTS) -> tuple[dict[str, Any], str]:
     """(facts with every asked series filled in, a note for the run's step)."""
     out = json.loads(json.dumps(facts))
@@ -125,6 +154,9 @@ def fill(facts: Mapping[str, Any], fetched: Mapping[str, list[Mapping[str, Any]]
             notes.append(f"{name}: no values in that range")
             continue
         ind["values"] = values_of(rows)
+        summary = summary_of(rows)
+        if summary:
+            ind["summary"] = summary
         result = ind.get("result") if isinstance(ind.get("result"), dict) else {}
         ind["result"] = {**result, "kind": result.get("kind") or "trend", "value": result.get("value")}
         if not ind.get("source") and rows[-1].get("source"):

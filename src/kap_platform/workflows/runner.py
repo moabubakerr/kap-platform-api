@@ -19,6 +19,7 @@ Step settings from the designer that are honoured:
   router              by (Rule-based conditions → words of the conditions | an agent's name → the model decides), def
   validator           check, onFail (Use the fallback | Stop and return an explanation)
   tool (indicator_series)  collection (KAP collection name, default askai_indicators), max (newest values kept)
+  tool (indicator_details) source (the platform's PostgreSQL source holding SCEAI's catalogue, default scai_indicators)
   human review        tl, late (Reject the result | Escalate… → keeps waiting; escalation is not available)
   fallback            action (Return a template answer | Hand over to a human reviewer | Stop …), text
   workflow            limits.dur (automatic steps only), limits.steps (KAP jobs), onErr
@@ -38,7 +39,7 @@ from ..evals.judge import Judge
 from ..evals.runner import callback, evidence_of
 from ..evals.score import answer_text
 from ..kap.client import KapClient, KapError
-from . import decide, graph, series
+from . import decide, details, graph, series
 from .graph import Step
 from .store import ACTIVE, WfStore
 
@@ -307,6 +308,8 @@ class Tick:
             await self.fallback(nid, request, ins)
         elif kind == "tool" and graph.platform_tool(n) == "indicator_series":
             await self.series_step(nid, ins)
+        elif kind == "tool" and graph.platform_tool(n) == "indicator_details":
+            await self.details_step(nid, ins)
         elif kind == "tool":
             await self.fail_step(nid, "Tool steps cannot run on their own; KAP runs tools inside agents.", "Stop the workflow")
         else:
@@ -413,6 +416,31 @@ class Tick:
             await self.fail_step(nid, f"KAP did not return the series: {exc}")
             return
         out, note = series.fill(facts, fetched, graph.int_or(p.get("max"), series.MAX_POINTS))
+        await self.finish_step(nid, json.dumps(out, ensure_ascii=False), note)
+
+    async def details_step(self, nid: str, ins: list[tuple[str, str, str]]) -> None:
+        """Indicator details: SCEAI's catalogue unit (with its scale) and definitions for the facts'
+        indicators. An addition, never a reason to fail: without the catalogue the facts pass on unchanged."""
+        text = graph.combine(ins, self.entry_id)
+        if not text:
+            await self.fail_step(nid, "Nothing to work on: the earlier steps produced no facts.")
+            return
+        facts = series.parse_facts(text)
+        ids = details.detail_ids(facts)
+        if facts is None or not ids:
+            await self.finish_step(nid, text, "No catalogue indicator in the facts; passed on unchanged.")
+            return
+        name = self.p(nid).get("source") or "scai_indicators"
+        try:
+            rows = await self.st.catalogue_rows(self.tid, name, self.settings.secret_key, ids)
+        except Exception as exc:  # the catalogue is a bonus: log it and go on with KAP's own unit
+            log.warning("catalogue lookup through source %s failed in run %s: %s", name, self.run["id"], exc)
+            await self.finish_step(nid, text, f"The catalogue could not be read ({type(exc).__name__}: {exc}); passed on unchanged.")
+            return
+        if rows is None:
+            await self.finish_step(nid, text, f"No PostgreSQL source named {name} in the platform; passed on unchanged.")
+            return
+        out, note = details.enrich(facts, rows)
         await self.finish_step(nid, json.dumps(out, ensure_ascii=False), note)
 
     async def fallback(self, nid: str, request: str, ins: list[tuple[str, str, str]]) -> None:
