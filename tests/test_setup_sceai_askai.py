@@ -38,12 +38,12 @@ def test_sceai_part_comes_before_oxford():
 def test_agents_match_the_workflows():
     class FakeApi:
         def kap_all(self, path):
-            return [{"name": "sceai_indicators_oxford", "allowed_tools": ["EconomicData", "EconomicAnalysis", "find_indicator"]}]
+            return [{"name": "sceai_indicators_oxford", "allowed_tools": ["oxford_economic_data", "oxford_economic_analysis", "find_indicator"]}]
 
     specs = setup.agent_specs(FakeApi())
     assert [s["name"] for s in specs] == AGENTS
     by = {s["name"]: s for s in specs}
-    assert by["askai_oxford_agent"]["allowed_tools"] == ["EconomicAnalysis", "EconomicData"]
+    assert by["askai_oxford_agent"]["allowed_tools"] == ["oxford_economic_analysis", "oxford_economic_data"]
     assert "get_time_series" not in by["askai_data_agent"]["allowed_tools"]
     assert all(len(s["system_prompt"]) <= 8192 and len(s["collections"]) <= 2 for s in specs)
 
@@ -59,8 +59,14 @@ def test_oxford_tools_are_never_guessed():
     # an Oxford agent with differently named tools: take its tools, minus SCEAI's own
     oxf = Api([{"name": "sceai_indicators_oxford", "allowed_tools": ["oe_series", "oe_forecast", "find_indicator", "hybrid_search"]}])
     assert setup.oxford_tools(oxf) == ["oe_forecast", "oe_series"]
-    # nothing Oxford-like on the tenant: no names invented
-    assert setup.oxford_tools(Api([{"name": "x", "allowed_tools": ["find_indicator"]}])) == []
+    # no agent uses them yet: SCEAI's own Oxford tool names
+    assert setup.oxford_tools(Api([{"name": "x", "allowed_tools": ["find_indicator"]}])) == ["oxford_economic_analysis", "oxford_economic_data"]
+
+
+def test_articles_are_only_ingested_on_manual_runs():
+    by = {s[0]: s for s in setup.SOURCES}
+    assert by["askai_art_s3"][3] == setup.MANUAL == "P365D"
+    assert setup.connector_body("askai_art_s3", "articles/", "**/*.docx", setup.MANUAL, "http://s3:9000", "a", "b")["settings"]["sync"] == {"interval": "P365D"}
 
 
 @pytest.mark.parametrize("file", ["eval_askai_workflow.csv", "eval_askai_combined.csv"])

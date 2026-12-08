@@ -248,11 +248,18 @@ def check_models(api: Api) -> bool:
     return good
 
 
-def connector_body(name: str, prefix: str, glob: str, endpoint: str, ak: str, sk: str) -> dict:
+# KAP has no "never" sync (the interval must be positive), and a pipeline run also checks the bucket,
+# so a one-year interval means: files come in only when the pipeline is run manually.
+MANUAL = "P365D"
+SOURCES = (("askai_ind_s3", "indicators/", "**/*.csv", "PT1M"),   # indicators: new data is picked up within a minute
+           ("askai_art_s3", "articles/", "**/*.docx", MANUAL))     # articles: summarising is slow, run by hand
+
+
+def connector_body(name: str, prefix: str, glob: str, interval: str, endpoint: str, ak: str, sk: str) -> dict:
     https = endpoint.startswith("https")
     return {
         "name": name, "type": "s3",
-        "settings": {"object_selector": {"prefix": prefix, "include_globs": [glob], "exclude_globs": []}, "sync": {"interval": "PT1M"}},
+        "settings": {"object_selector": {"prefix": prefix, "include_globs": [glob], "exclude_globs": []}, "sync": {"interval": interval}},
         "config": {"bucket_name": BUCKET, "endpoint_url": endpoint, "use_ssl": https, "verify_tls": https, "addressing_style": "auto",
                    "auth": {"type": "static_keys", "access_key": ak, "secret_key": sk}},
     }
@@ -262,19 +269,27 @@ def ensure_connectors(api: Api, endpoint: str, ak: str, sk: str) -> bool:
     step(f"2. Data sources (S3 {endpoint}, bucket {BUCKET})")
     have = by_name(api.kap_all("connectors"))
     good = True
-    for name, prefix, glob in (("askai_ind_s3", "indicators/", "**/*.csv"), ("askai_art_s3", "articles/", "**/*.docx")):
+    for name, prefix, glob, interval in SOURCES:
         c = have.get(name)
+        when = "only on manual pipeline runs" if interval == MANUAL else f"every {interval}"
         if c and c.get("is_active", True):
             sel = ((c.get("settings") or {}).get("object_selector") or {})
             ok(f"{name} exists (bucket {(c.get('config') or {}).get('bucket_name')}, prefix {sel.get('prefix')})")
+            cur = ((c.get("settings") or {}).get("sync") or {}).get("interval")
+            if cur != interval:
+                try:
+                    api.kap("PATCH", f"connectors/{c['id']}", {"settings": {"sync": {"interval": interval}}})
+                    ok(f"{name} now checks the bucket {when} (was {cur})")
+                except ApiError as e:
+                    warn(f"{name}: could not change how often it checks the bucket ({e})")
         else:
             if not (ak and sk):
                 fail(f"{name}: no S3 keys (PLATFORM_S3_ACCESS_KEY / PLATFORM_S3_SECRET_KEY in .env, or --s3-access-key/--s3-secret-key)")
                 good = False
                 continue
             try:
-                c = api.kap("POST", "connectors", connector_body(name, prefix, glob, endpoint, ak, sk))
-                ok(f"{name} created")
+                c = api.kap("POST", "connectors", connector_body(name, prefix, glob, interval, endpoint, ak, sk))
+                ok(f"{name} created · checks the bucket {when}")
             except ApiError as e:
                 fail(f"{name}: {e}")
                 good = False
@@ -429,6 +444,7 @@ def wait_ingest(api: Api, colls: dict[str, dict], wait_min: float) -> bool:
         time.sleep(30)
 
 
+OXFORD_TOOLS = ("oxford_economic_analysis", "oxford_economic_data")   # SCEAI's Oxford Economics MCP tools
 SCEAI_TOOLS = set(INDICATOR_TOOLS) | {"get_time_series", "query_indicators", "hybrid_search", "vector_search", "keyword_search"}
 
 
@@ -443,7 +459,7 @@ def oxford_tools(api: Api) -> list[str]:
         if "oxford" in (a.get("name") or "").lower() and not (a.get("name") or "").startswith("askai_"):
             names |= {t for t in tools if t not in SCEAI_TOOLS}
         names |= {t for t in tools if "economic" in t.lower() or "oxford" in t.lower()}
-    return sorted(names)
+    return sorted(names) or list(OXFORD_TOOLS)
 
 
 def agent_specs(api: Api) -> list[dict]:
