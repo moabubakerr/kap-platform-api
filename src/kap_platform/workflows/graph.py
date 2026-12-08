@@ -251,6 +251,15 @@ def with_context(request: str, context: str | None) -> str:
     return f"Conversation so far (for context only):\n{context}\n\nCurrent message (answer this one):\n{request}"
 
 
+_ARABIC_LETTER = re.compile(r"[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]")
+_LATIN_LETTER = re.compile(r"[A-Za-z]")
+
+
+def language_of(text: str) -> str:
+    """"Arabic" when the text has more Arabic than Latin letters, else "English"."""
+    return "Arabic" if len(_ARABIC_LETTER.findall(text or "")) > len(_LATIN_LETTER.findall(text or "")) else "English"
+
+
 def agent_prompt(request: str, inputs: list[tuple[str, str, str]], entry_id: str) -> str:
     earlier = [(label, text) for nid, label, text in inputs if nid != entry_id]
     if not earlier:

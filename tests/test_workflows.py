@@ -672,3 +672,19 @@ def test_steps_ready_together_go_to_kap_in_node_order(env):
     run = start(env, c)
     tick(env, run["id"])
     assert [env["kap"].jobs[j]["agent"] for j in env["kap"].order] == ["ind_agent", "writer"]
+
+
+def test_platform_step_replies_in_the_language_of_the_current_message(env):
+    """8 Dec 2026: an English question answered in Arabic, because an earlier turn (a bilingual template) was Arabic."""
+    assert graph.language_of("What is the latest value of Real GDP?") == "English"
+    assert graph.language_of("ما هو آخر تحليل للتضخم؟ GDP") == "Arabic"
+    kap, db, model = env["kap"], env["db"], env["model"]
+    db["prompts"] = {"writer": ["You write the answer."], "doc_agent": ["You suggest follow-ups."]}
+    c = {**DIRECT, "np": {"b": {"run": "platform", "lang": "request"}, "c": {"run": "platform"}}}
+    run = start(env, c, input="What is the latest value of Real GDP?", context="Assistant: لم يتمكن ASK AI من تأكيد ذلك")
+    tick(env, run["id"])
+    kap.finish("ind_agent", '{"indicators": []}')
+    tick(env, run["id"])
+    systems = {c[0]["content"].split("\n")[0]: c[0]["content"] for c in model.calls}
+    assert systems["You write the answer."].endswith("The user's current message is in English. Write your whole reply in English, whatever the language of earlier turns.")
+    assert systems["You suggest follow-ups."] == "You suggest follow-ups."  # no lang setting: the prompt as saved

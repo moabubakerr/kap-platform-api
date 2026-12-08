@@ -13,7 +13,8 @@
 Step settings from the designer that are honoured:
   agent / aggregator  timeout, retries, onErr (Use the failure path | Continue without this result | Stop the workflow)
   agent               run = "platform": one model call with the agent's newest saved prompt (prompt history), no KAP
-                      job and no wait in KAP's queue — only for agents without tools; max_tokens (default 1000)
+                      job and no wait in KAP's queue — only for agents without tools; max_tokens (default 1000);
+                      lang = "request": reply in the current message's language (Arabic or English, from its letters)
   aggregator          merge (Merge all results → the aggregator agent combines | First successful result), wait
   router              by (Rule-based conditions → words of the conditions | an agent's name → the model decides), def
   validator           check, onFail (Use the fallback | Stop and return an explanation)
@@ -365,6 +366,10 @@ class Tick:
             await self.fail_step(nid, f"{name} has no saved prompt in the platform's prompt history; save it, or run the step in KAP.")
             return
         n, system = saved
+        if self.p(nid).get("lang") == "request":
+            # decided here, not by the model: earlier turns (e.g. a bilingual template) pulled it into Arabic
+            lang = graph.language_of(self.run["input"])
+            system = f"{system}\n\nThe user's current message is in {lang}. Write your whole reply in {lang}, whatever the language of earlier turns."
         tries = graph.int_or(self.p(nid).get("retries"), 1) + 1
         why = "the model gave an empty answer"
         for attempt in range(1, tries + 1):
