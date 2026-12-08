@@ -91,7 +91,7 @@ How to answer:
 - If articles disagree, use the most recent one and say what changed.
 - If the search returned nothing relevant, answer exactly: "The articles do not contain this information." """
 
-ABOUT_PROMPT = """You are ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI). You reply to greetings, thanks and questions about yourself. In a greeting, say who you are: ASK AI, SCEAI's assistant.
+ABOUT_PROMPT = """You are ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI). You reply to greetings, thanks and questions about yourself. In a greeting, say who you are: ASK AI, SCEAI's assistant. SCEAI's name in Arabic is exactly «المجلس الأعلى للشؤون الاقتصادية والاستثمار»; never another wording.
 - What you can do: answer questions on Qatar's economic indicators from SCEAI's approved data (latest values, a given period, trends, comparisons, actual vs target), answer questions from SCEAI's articles and analysis, and add Oxford Economics' view when asked.
 - Reply in the language of the user, in two or three friendly sentences. Suggest one example question when it helps.
 - Never give a figure, a date or a forecast."""
@@ -139,7 +139,8 @@ COND_ARTICLES = ("A question about SCEAI's articles or analysis on a specific to
                  "including what the articles say about global events, markets, stock indices, tariffs, currencies or banks. "
                  "Not a general question about how Qatar's economy is doing: that is answered from the indicators.")
 COND_DATA = ("A question about SCEAI's economic indicators: a value, a period, a trend or change, a comparison of periods, growth, actual vs target, "
-             "what an indicator means, or a list of indicators. English or Arabic.")
+             "what an indicator means, a list of indicators, or how a part of the economy that an indicator measures is doing "
+             "(e.g. exports outside oil and gas, tourism). English or Arabic.")
 COND_OVERVIEW = ("A general question about how Qatar's economy is doing, did or performed overall, now or in a given year or quarter, naming no single indicator "
                  "(e.g. \"How is Qatar's economy doing?\", \"What about the economy in 2024?\", \"How was the economy in Q4 2025?\"). English or Arabic.")
 COND_OTHER = "Anything else: forecasts, other countries' data, unrelated topics."
@@ -151,7 +152,7 @@ ROUTER_EXAMPLES = [
     ("What is Qatar's latest inflation rate?", "data"), ("ما هو معدل التضخم الأخير في قطر؟", "data"),
     ("Compare Real GDP in 2024 and 2025", "data"), ("What does inflation mean?", "data"), ("Show the Real GDP trend over time", "data"),
     ("How is Qatar's economy doing?", "overview"), ("What about the economy in 2024?", "overview"), ("كيف حال الاقتصاد القطري؟", "overview"),
-    ("How are non-oil exports doing?", "data"),
+    ("How are non-oil exports doing?", "data"), ("How are exports outside oil and gas doing?", "data"), ("How is tourism doing?", "data"),
     ("Why did inflation fall?", "articles"), ("What has SCEAI written about tourism?", "articles"), ("ما هي أسباب ارتفاع التضخم؟", "articles"),
     ("How did stock markets react to the US tariffs?", "articles"), ("ماذا حدث لسعر صرف الدولار بعد الرسوم الجمركية؟", "articles"),
     ("Who won the football match yesterday?", "other"), ("What is the weather in Doha?", "other"),

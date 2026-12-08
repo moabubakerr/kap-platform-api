@@ -130,9 +130,11 @@ def term_found(term: str, answer: str) -> bool:
             if needle in words:
                 return True
             continue
-        # Arabic attaches prefixes to the word: "لأسعار" (ل + أسعار), "والأسعار", "بالتضخم"
+        # Arabic attaches prefixes to the word ("لأسعار" = ل + أسعار, "والأسعار", "بالتضخم") and may carry vowel
+        # marks ("عفواً" for "عفوا"): both are ignored
         if _ARABIC.search(needle):
-            if re.search(rf"(?<=\s)(?:[وفبلك])?(?:ال|لل)?{re.escape(needle)}(?=\s)", words):
+            bare = _MARKS.sub("", needle)
+            if re.search(rf"(?<=\s)(?:[وفبلك])?(?:ال|لل)?{re.escape(bare)}(?=\s)", _MARKS.sub("", words)):
                 return True
             continue
         # whole words only: "rate" does not match "rates"
@@ -142,6 +144,7 @@ def term_found(term: str, answer: str) -> bool:
 
 
 _ARABIC = re.compile(r"[؀-ۿ]")
+_MARKS = re.compile("[ً-ْٰـ]")  # Arabic vowel marks and tatweel
 
 
 def run_checks(answer: str, must_include: Iterable[str], must_not_include: Iterable[str]) -> list[dict[str, Any]]:

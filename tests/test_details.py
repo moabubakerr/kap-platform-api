@@ -95,3 +95,11 @@ def test_sceai_published_changes_are_attached_to_the_values():
     assert n == 2 and gdp["values"][0] == {"period": "2025-10-01", "value": "185.17", "yoy_pct": "2.9017", "prev_pct": "-0.44"}
     assert "yoy_pct" not in gdp["values"][1]  # no published row for Q3 here
     assert cpi["values"][0]["yoy_pp"] == "1.1" and cpi["values"][0]["prev_pp"] == "-1.57" and "yoy_pct" not in cpi["values"][0]  # a rate: points
+
+
+def test_published_changes_only_for_growth_or_change_questions():
+    """The latest inflation rate came with "decreased by 1.55 points from the previous month", unasked."""
+    assert not details.asks_for_change("What is the latest inflation rate?") and not details.asks_for_change("ما هو معدل التضخم الأخير؟")
+    for q in ("What was the growth rate of Real GDP?", "How has inflation changed?", "Compare Real GDP in 2024 and 2025",
+              "Is inflation higher than last year?", "كيف تغير معدل التضخم مقارنة بالشهر السابق؟", "ما هو نمو الناتج المحلي؟"):
+        assert details.asks_for_change(q), q

@@ -133,3 +133,9 @@ def test_symbols_and_arabic_prefixes_are_found():
     assert term_found("أسعار", "زيادة المستوى العام لأسعار السلع") and term_found("أسعار", "ارتفاع الأسعار") and term_found("أسعار", "والأسعار")
     assert not term_found("أسعار", "الاستثمار")
     assert not term_found("rate", "interest rates")  # English stays whole-word
+
+
+def test_arabic_vowel_marks_are_ignored():
+    """"شكرا" answered "عفواً، يسعدني مساعدتك" failed the check "العفو | عفوا"."""
+    from kap_platform.evals.score import term_found
+    assert term_found("العفو | عفوا", "عفواً، يسعدني مساعدتك في أي وقت!")

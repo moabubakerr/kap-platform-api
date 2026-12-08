@@ -722,8 +722,8 @@ GDP_ROW = {"indicator_detail_id": "fc6dccb5-e101-48bd-6a30-08dea2389ab1", "publi
            "format": "bn0.0", "definition_en": "Gross domestic product at constant prices.", "definition_ar": None}
 
 
-def details_run(env):
-    run = start(env, DETAILS)
+def details_run(env, question=Q):
+    run = start(env, DETAILS, input=question)
     tick(env, run["id"])
     env["kap"].finish("ind_agent", GDP_FACTS)
     tick(env, run["id"])
@@ -852,7 +852,7 @@ def test_indicator_details_attaches_sceai_published_changes(env):
     env["db"]["catalogue"] = {"scai_indicators": [GDP_ROW]}
     env["db"]["published"] = [{"detail_id": "fc6dccb5-e101-48bd-6a30-08dea2389ab1", "period": "2025-10-01", "granularity": "quarterly",
                                "quarterly_yoy_percent": Decimal("2.9"), "quarterly_qoq_percent": Decimal("-0.44")}]
-    d, prompt = details_run(env)
+    d, prompt = details_run(env, "How has Real GDP changed from the previous quarter?")  # a change question: the changes are attached
     assert d["note"].endswith("; SCEAI's published changes for 1 value") and '"yoy_pct": "2.9"' in prompt and '"prev_pct": "-0.44"' in prompt
 
 

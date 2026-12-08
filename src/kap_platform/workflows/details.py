@@ -172,3 +172,17 @@ def attach_changes(facts: Mapping[str, Any], rows: list[Mapping[str, Any]]) -> t
                 v[f"prev_{key}"] = prev
             n += yoy is not None or prev is not None
     return out, n
+
+
+_CHANGE_WORDS = re.compile(
+    r"\b(grow|grew|growth|change[ds]?|chang|increase[ds]?|decrease[ds]?|rise|rose|risen|fall|fell|fallen|drop(ped)?|"
+    r"compare[ds]?|comparison|versus|vs|year[- ]on[- ]year|yoy|quarter[- ]on[- ]quarter|qoq|month[- ]on[- ]month|mom|"
+    r"previous|last (year|quarter|month)|trend|higher|lower|up|down)\b"
+    r"|نمو|تغير|تغيّر|ارتفع|ارتفاع|انخفض|انخفاض|زيادة|نقص|مقارنة|قارن|السابق|الماضي|اتجاه",
+    re.IGNORECASE)
+
+
+def asks_for_change(question: str) -> bool:
+    """Whether the question asks about growth or a change: only then are SCEAI's published changes attached
+    (the latest inflation rate came with "decreased by 1.55 points from the previous month", unasked)."""
+    return bool(_CHANGE_WORDS.search(question or ""))

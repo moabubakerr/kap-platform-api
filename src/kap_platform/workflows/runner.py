@@ -563,8 +563,10 @@ class Tick:
             await self.finish_step(nid, text, f"No PostgreSQL source named {name} in the platform; passed on unchanged.")
             return
         out, note = details.enrich(facts, rows)
-        try:  # SCEAI's own published changes for the values (a bonus like the rest: none, and the facts go on)
-            changes = await self.st.published_changes(self.tid, name, self.settings.secret_key, ids)
+        # SCEAI's own published changes for the values, only when the question asks about growth or a change (the
+        # composer volunteered them otherwise); a bonus like the rest: none, and the facts go on
+        try:
+            changes = await self.st.published_changes(self.tid, name, self.settings.secret_key, ids) if details.asks_for_change(self.question) else []
             out, n = details.attach_changes(out, changes or [])
             if n:
                 note += f"; SCEAI's published changes for {n} value{'s' if n != 1 else ''}"

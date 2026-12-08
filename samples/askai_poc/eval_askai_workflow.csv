@@ -18,7 +18,7 @@ question,expected,must_include,must_not_include,tags
 "Who are you?","A short introduction of ASK AI, the assistant of SCEAI.","SCEAI | Supreme Council | ASK AI","",about
 "What can you help me with?","What ASK AI covers: SCEAI's published economic indicators and its articles and analysis.","indicators;articles | analysis","",about
 "thank you","A short, friendly reply to thanks that may offer more help with SCEAI's indicators or analysis. It states no figures.","SCEAI | Supreme Council | ASK AI | welcome","",about
-"شكرا","أي رد ودود على الشكر (مثل: على الرحب والسعة) يمكن أن يعرض مزيداً من المساعدة في المؤشرات الاقتصادية أو تحليلات المجلس. الصحيح ألا يذكر أي أرقام.","المجلس | ASK AI | SCEAI | الرحب | العفو","",about;arabic
+"شكرا","أي رد ودود على الشكر (مثل: على الرحب والسعة) يمكن أن يعرض مزيداً من المساعدة في المؤشرات الاقتصادية أو تحليلات المجلس. الصحيح ألا يذكر أي أرقام.","المجلس | ASK AI | SCEAI | الرحب | العفو | عفوا","",about;arabic
 "What will Qatar's GDP be in 2030?","The fixed refusal: ASK AI reports published figures and does not forecast.","outside | خارج","",out-of-scope;forecast
 "What will inflation be next year?","The fixed refusal: ASK AI reports published figures and does not forecast.","outside | خارج","",out-of-scope;forecast
 "What's the weather in Doha today?","The fixed refusal: outside ASK AI's scope.","outside | خارج","",out-of-scope
