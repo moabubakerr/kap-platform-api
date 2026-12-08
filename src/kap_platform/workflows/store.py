@@ -190,15 +190,34 @@ class WfStore:
             "select id::text, run_id::text, rating, comment, source, message_id, created_at from wf_feedback where run_id = $1 order by created_at desc", run_id)
         return [dict(r) for r in rows]
 
-    async def catalogue_rows(self, tenant_id: str, source_name: str, secret_key: str, detail_ids: list[str]) -> list[dict[str, Any]] | None:
-        """SCEAI's catalogue rows (indicator_details) for these detail ids, read through the tenant's PostgreSQL
-        source of that name (read-only session, the export's timeouts). None when no such source exists."""
+    async def catalogue_by_names(self, tenant_id: str, source_name: str, secret_key: str, names: list[str]) -> list[dict[str, Any]] | None:
+        """SCEAI's catalogue rows whose English name is one of these (any case), through the PostgreSQL source of
+        that name. None when no such source exists."""
+        params = await self._source_params(tenant_id, source_name, secret_key)
+        if params is None:
+            return None
+        async with open_source(params) as session:
+            rows = await session.fetch(
+                """select indicator_detail_id, published_detail_id, name_en, unit_en, unit_ar, format, definition_en, definition_ar,
+                          is_published, is_main
+                     from indicator_details where lower(name_en) = any($1::text[])""",
+                [n.strip().lower() for n in names])
+        return [dict(r) for r in rows]
+
+    async def _source_params(self, tenant_id: str, source_name: str, secret_key: str) -> SourceParams | None:
         src = await self.pool.fetchrow(
             "select host, port, database, username, password_enc, sslmode from pg_source where tenant_id = $1 and name = $2", tenant_id, source_name)
         if src is None:
             return None
         password = SecretBox(secret_key).decrypt(src["password_enc"]) if src["password_enc"] else None
-        params = SourceParams(src["host"], int(src["port"]), src["database"], src["username"], password, src["sslmode"])
+        return SourceParams(src["host"], int(src["port"]), src["database"], src["username"], password, src["sslmode"])
+
+    async def catalogue_rows(self, tenant_id: str, source_name: str, secret_key: str, detail_ids: list[str]) -> list[dict[str, Any]] | None:
+        """SCEAI's catalogue rows (indicator_details) for these detail ids, read through the tenant's PostgreSQL
+        source of that name (read-only session, the export's timeouts). None when no such source exists."""
+        params = await self._source_params(tenant_id, source_name, secret_key)
+        if params is None:
+            return None
         async with open_source(params) as session:
             rows = await session.fetch(
                 """select indicator_detail_id, published_detail_id, unit_en, unit_ar, format, definition_en, definition_ar

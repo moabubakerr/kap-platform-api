@@ -31,3 +31,21 @@ def test_enrich_adds_unit_and_definitions():
     # an id only in the series request is found too
     out, _ = details.enrich({"indicators": [{"name": "Real GDP", "series": {"external_id": GDP}}]}, [ROW])
     assert out["indicators"][0]["unit"] == "Bn QAR"
+
+
+def test_economy_overview_reads_the_headline_indicators():
+    from kap_platform.workflows import overview
+    assert overview.names_of("") == overview.NAMES and overview.names_of("Real GDP | Inflation") == ["Real GDP", "Inflation"]
+    gdp = {**ROW, "name_en": "Real GDP", "published_detail_id": "fc6dccb5-e101-48bd-6a30-08dea2389ab1", "is_published": True, "is_main": True}
+    draft = {**gdp, "published_detail_id": None, "is_published": False}
+    cpi = {"name_en": "Inflation", "published_detail_id": "e4293295-fb43-46b0-7ac5-08dec461c23d", "unit_en": "%", "format": "0.0", "is_published": True}
+    best = overview.best_rows(["Real GDP", "Inflation", "Trade Balance"], [draft, gdp, cpi])
+    assert best["Real GDP"] is gdp and "Trade Balance" not in best  # the published, main detail
+    assert [f for f, _ in overview.candidates(gdp)] == ["m", "q", "a"] and overview.candidates(gdp)[1][1] == "cms.fc6dccb5e10148bd6a3008dea2389ab1.q.overall"
+    obs = [{"period_start": "2025-07-01", "value": "180.0"}, {"period_start": "2025-10-01", "value": "185.17", "source": "NPC"}, {"period_start": "2025-04-01", "value": "179.5"}]
+    facts, note = overview.build(["Real GDP", "Inflation", "Trade Balance"], best, {"Real GDP": ("q", "cms.x.q.overall", obs)})
+    g = facts["indicators"][0]
+    assert g["unit"] == "Bn QAR" and g["frequency"] == "Q" and [v["period"] for v in g["values"]] == ["2025-07-01", "2025-10-01"]
+    assert g["summary"]["change"] == "5.17" and g["summary"]["change_pct"] == "2.87" and g["source"] == "NPC" and g["result"]["kind"] == "overview"
+    assert facts["not_found"] == "No recent values in SCEAI's data for: Inflation, Trade Balance"
+    assert note.startswith("1 of 3 headline indicators")

@@ -806,3 +806,18 @@ def test_kap_step_reply_in_another_script_is_retried(env):
     tick(env, run["id"])
     a = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "a")
     assert a["status"] == "done" and a["output"] == "وعليكم السلام"
+
+
+def test_economy_overview_step_needs_no_kap_job(env):
+    kap = env["kap"]
+    env["db"]["catalogue"] = {"scai_indicators": [{**GDP_ROW, "name_en": "Real GDP", "published_detail_id": GDP_ROW["indicator_detail_id"], "is_published": True}]}
+    kap.observations[GDP.replace(".a.", ".q.")] = [{"period_start": "2025-07-01", "value": "180.0"}, {"period_start": "2025-10-01", "value": "185.17"}]
+    c = cfg([["in", "entry", "", ""], ["o", "tool", "Economy overview", "economy_overview"], ["b", "agent", "writer", ""], ["out", "output", "", ""]],
+            [["in", "o", "seq", "", ""], ["o", "b", "seq", "", ""], ["b", "out", "seq", "", ""]],
+            np={"o": {"names": "Real GDP | Inflation", "source": "scai_indicators"}})
+    run = start(env, c, input="How is Qatar's economy doing?")
+    tick(env, run["id"])
+    o = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "o")
+    assert o["status"] == "done" and o["note"].startswith("1 of 2 headline indicators; none for Inflation")
+    assert kap.observation_calls == [(kap.collections["askai_indicators"], GDP.replace(".a.", ".m.")), (kap.collections["askai_indicators"], GDP.replace(".a.", ".q."))]
+    assert '"change": "5.17"' in kap.open_jobs("writer")[0]["user_prompt"] and len(kap.jobs) == 1  # only the writer: a KAP job in this test graph

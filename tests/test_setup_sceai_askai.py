@@ -31,7 +31,7 @@ def test_follow_ups_run_alongside_the_answer():
     into = {e[1]: [] for e in cfg["edges"]}
     for e in cfg["edges"]:
         into[e[1]].append(e[0])
-    assert into["a5"] == ["a3"]  # after the data step, not after the check: the answer does not wait for it
+    assert sorted(into["a5"]) == ["a3", "o1"]  # after the data step or the overview, not after the check: the answer does not wait for it
     outs = [e[0] for e in cfg["edges"] if e[1] == "out"]
     assert outs.index("v1") < outs.index("a5")  # the answer is the first part, the follow-ups after it
 

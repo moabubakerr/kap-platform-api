@@ -40,7 +40,7 @@ from ..evals.judge import Judge
 from ..evals.runner import callback, evidence_of
 from ..evals.score import answer_text
 from ..kap.client import KapClient, KapError
-from . import decide, details, graph, series
+from . import decide, details, graph, overview, series
 from .graph import Step
 from .store import ACTIVE, WfStore
 
@@ -314,6 +314,8 @@ class Tick:
             await self.series_step(nid, ins)
         elif kind == "tool" and graph.platform_tool(n) == "indicator_details":
             await self.details_step(nid, ins)
+        elif kind == "tool" and graph.platform_tool(n) == "economy_overview":
+            await self.overview_step(nid)
         elif kind == "tool":
             await self.fail_step(nid, "Tool steps cannot run on their own; KAP runs tools inside agents.", "Stop the workflow")
         else:
@@ -441,6 +443,40 @@ class Tick:
             return
         out, note = series.fill(facts, fetched, graph.int_or(p.get("max"), series.MAX_POINTS))
         await self.finish_step(nid, json.dumps(out, ensure_ascii=False), note)
+
+    async def overview_step(self, nid: str) -> None:
+        """Economy overview: SCEAI's headline indicators (the step's "names"), each with its latest value and
+        change, from the catalogue and KAP's observations. No KAP job, no model call."""
+        p = self.p(nid)
+        names = overview.names_of(p.get("names"))
+        source = p.get("source") or "scai_indicators"
+        try:
+            rows = await self.st.catalogue_by_names(self.tid, source, self.settings.secret_key, names)
+        except Exception as exc:
+            await self.fail_step(nid, f"The catalogue could not be read ({type(exc).__name__}: {exc}).")
+            return
+        if rows is None:
+            await self.fail_step(nid, f"No PostgreSQL source named {source} in the platform: the overview needs SCEAI's catalogue.")
+            return
+        best = overview.best_rows(names, rows)
+        try:
+            cid = await self.kap.collection_id(self.tid, p.get("collection") or "askai_indicators")
+            found = {}
+            if cid:
+                for name, row in best.items():
+                    for freq, ext in overview.candidates(row):
+                        obs = await self.kap.indicator_observations(self.tid, cid, ext)
+                        if obs:
+                            found[name] = (freq, ext, obs)
+                            break
+        except KapError as exc:
+            await self.fail_step(nid, f"KAP did not return the series: {exc}")
+            return
+        facts, note = overview.build(names, best, found)
+        if not facts["indicators"]:
+            await self.fail_step(nid, note)
+            return
+        await self.finish_step(nid, json.dumps(facts, ensure_ascii=False), note)
 
     async def details_step(self, nid: str, ins: list[tuple[str, str, str]]) -> None:
         """Indicator details: SCEAI's catalogue unit (with its scale) and definitions for the facts'
