@@ -499,7 +499,19 @@ def ensure_agents(api: Api) -> bool:
         except ApiError as e:
             fail(f"{spec['name']}: {e}")
             good = False
+            continue
+        save_prompt_version(api, spec["name"], spec["system_prompt"])
     return good
+
+
+def save_prompt_version(api: Api, agent: str, text: str) -> None:
+    """KAP never returns a prompt: keep it in the platform so the console shows it (no new version if unchanged)."""
+    try:
+        r = api.plat("POST", f"prompt-versions/{agent}", {"text": text, "by": "Ask AI setup", "note": "Set by the Ask AI setup script"})
+        if r.get("n"):
+            print(f"        prompt saved as version {r['n']} (shown in the console)")
+    except ApiError as e:
+        warn(f"{agent}: prompt not saved for the console ({e}); the agent itself is fine")
 
 
 # ------------------------------------------------------------------ workflows

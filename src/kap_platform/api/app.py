@@ -30,7 +30,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
-from .. import queue, store
+from .. import prompts, queue, store
 from ..evals import api as eval_api
 from ..pgsource import api as pg_api
 from ..search import api as search_api
@@ -171,6 +171,9 @@ def create_api(settings: Settings, pool_factory=None, kap_factory=None) -> FastA
 
     # ------------------------------------------------------------ workflows
     wf_api.register(app, settings, require_key, _err)
+
+    # ------------------------------------------------------------ agent prompt versions (KAP never returns a prompt)
+    prompts.register(app, settings, require_key, _err)
 
     # ------------------------------------------------------------ search indexes and the MCP endpoint for KAP
     search_api.register(app, settings, require_key, _err)
