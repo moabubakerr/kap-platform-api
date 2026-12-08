@@ -48,6 +48,21 @@ def test_agents_match_the_workflows():
     assert all(len(s["system_prompt"]) <= 8192 and len(s["collections"]) <= 2 for s in specs)
 
 
+def test_oxford_tools_are_never_guessed():
+    class Api:
+        def __init__(self, agents):
+            self.agents = agents
+
+        def kap_all(self, path):
+            return self.agents
+
+    # an Oxford agent with differently named tools: take its tools, minus SCEAI's own
+    oxf = Api([{"name": "sceai_indicators_oxford", "allowed_tools": ["oe_series", "oe_forecast", "find_indicator", "hybrid_search"]}])
+    assert setup.oxford_tools(oxf) == ["oe_forecast", "oe_series"]
+    # nothing Oxford-like on the tenant: no names invented
+    assert setup.oxford_tools(Api([{"name": "x", "allowed_tools": ["find_indicator"]}])) == []
+
+
 @pytest.mark.parametrize("file", ["eval_askai_workflow.csv", "eval_askai_combined.csv"])
 def test_test_sets_parse(file):
     cases = setup.cases_from_csv(ROOT / "samples" / "askai_poc" / file)

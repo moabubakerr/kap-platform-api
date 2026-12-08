@@ -156,7 +156,8 @@ class Api:
                 j = json.loads(raw)
                 kap = ((j.get("data") or {}).get("kap_body") or {})
                 msg = kap.get("message") or j.get("message") or raw
-                errs = (kap.get("data") or {}).get("errors") or (j.get("data") or {}).get("errors")
+                errs = ((kap.get("data") or {}).get("errors") or kap.get("errors") or kap.get("detail")
+                        or kap.get("data") or (j.get("data") or {}).get("errors") or j.get("detail"))
                 if errs:
                     msg += " " + json.dumps(errs)[:600]
             except ValueError:
@@ -428,10 +429,21 @@ def wait_ingest(api: Api, colls: dict[str, dict], wait_min: float) -> bool:
         time.sleep(30)
 
 
+SCEAI_TOOLS = set(INDICATOR_TOOLS) | {"get_time_series", "query_indicators", "hybrid_search", "vector_search", "keyword_search"}
+
+
 def oxford_tools(api: Api) -> list[str]:
-    """Oxford's tool names as this tenant's agents already use them (e.g. sceai_indicators_oxford)."""
-    names = {t for a in api.kap_all("agents") for t in (a.get("allowed_tools") or []) if "economic" in t.lower()}
-    return sorted(names) or ["EconomicData", "EconomicAnalysis"]
+    """Oxford's tool names exactly as this tenant's agents already use them (e.g. sceai_indicators_oxford).
+
+    KAP rejects tool names the tenant doesn't have, so nothing is guessed: the tools come from an agent
+    with "oxford" in its name (without SCEAI's own tools), or from any tool named "economic"/"oxford"."""
+    names: set[str] = set()
+    for a in api.kap_all("agents"):
+        tools = a.get("allowed_tools") or (a.get("config") or {}).get("allowed_tools") or []
+        if "oxford" in (a.get("name") or "").lower() and not (a.get("name") or "").startswith("askai_"):
+            names |= {t for t in tools if t not in SCEAI_TOOLS}
+        names |= {t for t in tools if "economic" in t.lower() or "oxford" in t.lower()}
+    return sorted(names)
 
 
 def agent_specs(api: Api) -> list[dict]:
@@ -454,6 +466,12 @@ def ensure_agents(api: Api) -> bool:
     good = True
     for spec in agent_specs(api):
         cur = have.get(spec["name"])
+        if spec["name"] == "askai_oxford_agent" and not spec["allowed_tools"]:
+            fail("askai_oxford_agent: no Oxford Economics tools found on this tenant's agents "
+                 "(looked for an agent named *oxford* and tools named *economic*/*oxford*). "
+                 "Add the Oxford tools to the tenant, or tell me their names.")
+            good = False
+            continue
         try:
             if cur:
                 patch = {k: v for k, v in spec.items() if k not in ("name", "type")}
