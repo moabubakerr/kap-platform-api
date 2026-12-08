@@ -162,3 +162,12 @@ def test_only_agents_without_tools_run_on_the_platform():
         direct = {n[2] for n in cfg["nodes"] if n[1] == "agent" and cfg["np"].get(n[0], {}).get("run") == "platform"}
         assert direct == ({"askai_composer_agent", "askai_followup_agent", "askai_about_agent"} if build is setup.wf_main else {"askai_composer_agent", "askai_about_agent"})
         assert all(not specs[a]["allowed_tools"] and not specs[a]["collections"] for a in direct)
+
+
+def test_oxford_queues_behind_the_sceai_data_step():
+    """SCEAI runs one KAP agent job at a time: Oxford starts with the data step (after the router), and
+    the data step comes first in the node list, so it is submitted to KAP first."""
+    cfg = setup.wf_combined()["cfg"]
+    assert [e[0] for e in cfg["edges"] if e[1] == "ox"] == ["r1"]
+    order = [n[0] for n in cfg["nodes"]]
+    assert order.index("a1") < order.index("ox")

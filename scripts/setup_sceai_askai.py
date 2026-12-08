@@ -635,8 +635,12 @@ def wf_combined() -> dict:
              ["ox", "agent", "askai_oxford_agent", ""],
              ["f2", "fallback", "SCEAI not confirmed", "Fallback"], ["f3", "fallback", "Out of scope", "Fallback"],
              ["out", "output", "Answer", ""]]
-    # the SCEAI edges into the answer come before Oxford's, so SCEAI's part is first
-    edges = [["in", "r1", "seq", "", ""], ["in", "ox", "par", "", ""],
+    # the SCEAI edges into the answer come before Oxford's, so SCEAI's part is first.
+    # Oxford starts after the router, not at the entry: SCEAI runs one KAP agent job at a time, and Oxford
+    # submitted first held that slot while the SCEAI data step waited 5-18 s (its slow MCP tools). Now both
+    # become ready in the same tick and the data step (earlier in the node list) is submitted first, so Ask AI
+    # shows the SCEAI half as soon as it is ready and Oxford's after it.
+    edges = [["in", "r1", "seq", "", ""], ["r1", "ox", "seq", "", ""],
              ["r1", "a1", "cond", COND_DATA, ""], ["r1", "a4", "cond", COND_ARTICLES, ""],
              ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
              ["a1", "s1", "seq", "", ""], ["s1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],

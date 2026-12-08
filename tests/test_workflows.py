@@ -660,3 +660,15 @@ def test_platform_step_without_a_prompt_or_with_a_failing_model(env):
     assert b["status"] == "failed" and b["note"] == "No answer: the model server failed: model server answered 503."
     assert c["status"] == "done" and c["note"].startswith("Failed; continued without this result")
     assert len([x for x in model.calls if x[0]["content"] == "You write the answer."]) == 2  # one retry (the default)
+
+
+def test_steps_ready_together_go_to_kap_in_node_order(env):
+    c = cfg(
+        [["in", "entry", "", ""], ["r", "router", "Router", ""], ["a", "agent", "ind_agent", ""], ["d", "agent", "doc_agent", ""],
+         ["x", "agent", "writer", ""], ["out", "output", "", ""]],
+        [["in", "r", "seq", "", ""], ["r", "a", "cond", "inflation", ""], ["r", "d", "cond", "strategy", ""], ["r", "x", "seq", "", ""],
+         ["a", "out", "seq", "", ""], ["d", "out", "seq", "", ""], ["x", "out", "seq", "", ""]],
+    )
+    run = start(env, c)
+    tick(env, run["id"])
+    assert [env["kap"].jobs[j]["agent"] for j in env["kap"].order] == ["ind_agent", "writer"]
