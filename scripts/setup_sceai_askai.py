@@ -91,7 +91,7 @@ ABOUT_PROMPT = """You are ASK AI, the assistant of Qatar's Supreme Council for E
 - Reply in the language of the user, in two or three friendly sentences. Suggest one example question when it helps.
 - Never give a figure, a date or a forecast."""
 
-FOLLOWUP_PROMPT = """You suggest what the user could ask ASK AI next. You are given the user's question and the answer from earlier steps.
+FOLLOWUP_PROMPT = """You suggest what the user could ask ASK AI next. You are given the user's question and the facts or the answer from earlier steps.
 Reply ONLY with one JSON object: {"follow_ups": ["...", "...", "..."]}
 - Up to 3 short questions (at most 12 words each), in the language of the user's question.
 - Each must be answerable from SCEAI's economic indicators: another period, the trend, a comparison, actual vs target, or a related indicator.
@@ -595,8 +595,10 @@ def wf_main() -> dict:
     edges = [["in", "r1", "seq", "", ""],
              ["r1", "a1", "cond", COND_ABOUT, ""], ["r1", "a2", "cond", COND_ARTICLES, ""],
              ["r1", "a3", "cond", COND_DATA, ""], ["r1", "f1", "cond", COND_OTHER, ""],
-             ["a3", "a4", "seq", "", ""], ["a4", "v1", "seq", "", ""],
-             ["v1", "out", "seq", "", ""], ["v1", "a5", "seq", "", ""], ["a5", "out", "seq", "", ""],
+             # follow-ups need only the question and the facts: they run alongside the composer and the check,
+             # so the answer does not wait for them (the answer's edge into "out" stays first)
+             ["a3", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
+             ["v1", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
              ["a1", "out", "seq", "", ""], ["a2", "out", "seq", "", ""], ["f1", "out", "seq", "", ""], ["f2", "out", "seq", "", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["a2", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
              ["a4", "f2", "fallback", "step fails", ""], ["v1", "f2", "fallback", "failed", ""]]
@@ -606,7 +608,7 @@ def wf_main() -> dict:
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback"},
            "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}}
     pos = {"in": [8, 220], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "a4": [640, 260], "v1": [860, 260],
-           "a5": [1080, 340], "f1": [420, 400], "f2": [860, 420], "out": [1300, 220]}
+           "a5": [860, 340], "f1": [420, 400], "f2": [860, 420], "out": [1300, 220]}
     return {"n": "Ask AI", "purpose": "Answers ASK AI's questions: indicators, articles and questions about the assistant",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing", nodes, edges, np_, pos)}
 

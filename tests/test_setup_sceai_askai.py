@@ -26,6 +26,16 @@ def test_workflows_are_valid(build):
             assert graph.failure_handled(cfg, n[0]) or cfg["np"].get(n[0], {}).get("onErr") == "Continue without this result", n
 
 
+def test_follow_ups_run_alongside_the_answer():
+    cfg = setup.wf_main()["cfg"]
+    into = {e[1]: [] for e in cfg["edges"]}
+    for e in cfg["edges"]:
+        into[e[1]].append(e[0])
+    assert into["a5"] == ["a3"]  # after the data step, not after the check: the answer does not wait for it
+    outs = [e[0] for e in cfg["edges"] if e[1] == "out"]
+    assert outs.index("v1") < outs.index("a5")  # the answer is the first part, the follow-ups after it
+
+
 def test_unknown_agent_is_reported():
     assert any("no such agent" in p for p in graph.problems(setup.wf_main()["cfg"], AGENTS[1:]))
 
