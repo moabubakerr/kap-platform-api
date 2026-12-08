@@ -3,6 +3,7 @@
 
     python3 scripts/run_timings.py                      # last 3 Ask AI runs in SCEAI, any trigger
     python3 scripts/run_timings.py --trigger app -n 5   # only runs Ask AI started
+    python3 scripts/run_timings.py --trigger app -n 1 --trace   # and inside each agent step: model and tool calls
     python3 scripts/run_timings.py --tenant <id> --workflow askai_workflow
 
 Reads the platform API key from .env (PLATFORM_API_KEYS) like setup_sceai_askai.py.
@@ -57,6 +58,7 @@ def main() -> int:
     ap.add_argument("--workflow", default="", help="only this workflow id (default: any)")
     ap.add_argument("--trigger", default="", help="app (Ask AI), test, eval, api (default: any)")
     ap.add_argument("-n", type=int, default=3, help="how many runs (default 3)")
+    ap.add_argument("--trace", action="store_true", help="also break each agent step down: queue wait, model calls (tokens), tool calls")
     a = ap.parse_args()
     key = api_key(pathlib.Path(a.env))
     if not key:
@@ -82,7 +84,29 @@ def main() -> int:
             d = secs(s.get("started_at"), s.get("finished_at"))
             att = f" · {s['attempts']} attempts" if (s.get("attempts") or 0) > 1 else ""
             print(f"  {s['kind'][:8]:8} {s['label'][:25]:25} {(f'{d:7.1f} s' if d is not None else '      -  ')} {s['status']}{att}")
+            if a.trace and s.get("job_id"):
+                print_trace(a.url, key, s["job_id"])
     return 0
+
+
+def print_trace(base: str, key: str, job_id: str) -> None:
+    """Inside one agent step: KAP's queue wait, each model call (with tokens) and each tool call."""
+    try:
+        t = get(base, key, f"/api/traces/{job_id}")["trace"]
+    except Exception as e:  # the trace is extra detail: never fail the timings for it
+        print(f"      (no trace: {e})")
+        return
+    model_s = tool_s = 0.0
+    for st in t.get("steps") or []:
+        sec = (st.get("duration_ms") or 0) / 1000
+        tok = st.get("tokens") or {}
+        tk = f" · {tok.get('prompt') or tok.get('input') or '?'} in / {tok.get('completion') or tok.get('output') or '?'} out tokens" if tok else ""
+        if st["kind"] == "model":
+            model_s += sec
+        elif st["kind"] == "tool":
+            tool_s += sec
+        print(f"      {st['kind']:6} {str(st.get('name') or '')[:28]:28} {sec:6.1f} s{tk}")
+    print(f"      = {model_s:.1f} s in the model, {tool_s:.1f} s in tools")
 
 
 if __name__ == "__main__":
