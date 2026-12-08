@@ -771,3 +771,21 @@ def test_failed_check_rewrites_the_answer_once(env):
     r = get(env, run["id"])
     v = next(s for s in r["steps"] if s["node_id"] == "v")
     assert r["answer"] == runner.TEMPLATE and v["note"].startswith("Numbers match the source data: failed after 1 rewrite of writer")
+
+
+# ---------------------------------------------------------------- feedback from the application's users
+def test_feedback_is_linked_to_the_run(env):
+    c = env["c"]
+    run = start(env, SEQ, trigger="app", context=CTX, meta=META)
+    url = f"{BASE}/workflow-runs/feedback"
+    r = c.post(url, json={"message_id": "m-1", "rating": 2, "comment": " Wrong period. ", "source": "askai"}, headers=AUTH)
+    assert r.status_code == 201, r.text
+    assert r.json()["run_id"] == run["id"] and r.json()["comment"] == "Wrong period."
+    assert c.post(url, json={"run_id": run["id"], "rating": 5}, headers=AUTH).status_code == 201
+    d = get(env, run["id"])
+    assert [(f["rating"], f["comment"], f["source"]) for f in d["feedback"]] == [(5, None, ""), (2, "Wrong period.", "askai")]  # newest first
+    listed = c.get(f"{BASE}/workflow-runs?trigger=app", headers=AUTH).json()["items"]
+    assert listed[0]["id"] == run["id"] and listed[0]["rating"] == 5
+    assert c.post(url, json={"message_id": "no-such", "rating": 4}, headers=AUTH).status_code == 404
+    assert c.post(url, json={"rating": 4}, headers=AUTH).status_code == 422
+    assert c.post(url, json={"message_id": "m-1", "rating": 6}, headers=AUTH).status_code == 422

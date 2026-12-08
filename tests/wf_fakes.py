@@ -63,7 +63,8 @@ class MemoryWfStore:
         out = []
         for r in rs[offset:offset + limit]:
             steps = sorted(self.db["steps"][r["id"]].values(), key=lambda s: (s.seq is None, s.seq or 0, s.node_id))
-            out.append({**copy.deepcopy(r), "path": [[s.node_id, s.status, s.seq] for s in steps]})
+            rated = [f for f in self.db.get("feedback", []) if f["run_id"] == r["id"]]
+            out.append({**copy.deepcopy(r), "path": [[s.node_id, s.status, s.seq] for s in steps], "rating": rated[-1]["rating"] if rated else None})
         return out, len(rs)
 
     async def update_run(self, run_id, fields):
@@ -98,6 +99,19 @@ class MemoryWfStore:
 
     async def trace(self, job_id):
         return None
+
+    async def run_for_message(self, tenant_id, message_id):
+        rs = [r for r in self.db["runs"].values() if r["tenant_id"] == tenant_id and (r.get("meta") or {}).get("message_id") == message_id]
+        return max(rs, key=lambda r: r["created_at"])["id"] if rs else None
+
+    async def add_feedback(self, tenant_id, run_id, fields):
+        f = {"id": str(uuid.uuid4()), "run_id": run_id, "rating": fields["rating"], "comment": fields.get("comment"), "source": fields.get("source") or "",
+             "message_id": fields.get("message_id"), "created_at": now()}
+        self.db.setdefault("feedback", []).append(f)
+        return copy.deepcopy(f)
+
+    async def feedback(self, run_id):
+        return [copy.deepcopy(f) for f in reversed(self.db.get("feedback", [])) if f["run_id"] == run_id]
 
     async def catalogue_rows(self, tenant_id, source_name, secret_key, detail_ids):
         """db["catalogue"]: {source name: rows, or an exception to raise}; a missing name = no such source."""

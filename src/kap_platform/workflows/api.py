@@ -64,6 +64,21 @@ class RunIn(BaseModel):
         return v
 
 
+class FeedbackIn(BaseModel):
+    """A user's rating of a run's answer, sent by the application that started the run. The run is found by
+    the application's message id (meta.message_id) or given directly."""
+    message_id: str | None = Field(None, min_length=1, max_length=200)
+    run_id: str | None = Field(None, max_length=40)
+    rating: int = Field(ge=1, le=5)
+    comment: str | None = Field(None, max_length=4000)
+    source: str = Field("", max_length=50)
+
+
+def feedback_out(f: dict[str, Any]) -> dict[str, Any]:
+    at = f.get("created_at")
+    return {**f, "created_at": at.isoformat() if hasattr(at, "isoformat") else at}
+
+
 class ReviewIn(BaseModel):
     approve: bool
     answer: str | None = Field(None, max_length=20000)
@@ -79,6 +94,8 @@ def run_out(r: dict[str, Any], steps: dict[str, graph.Step] | None = None) -> di
     out["meta"] = r.get("meta") or {}
     if "path" in r:  # list: [node id, status, seq] per step, in run order
         out["path"] = r.get("path") or []
+    if "rating" in r:  # list: the latest rating an application's user gave the answer, or None
+        out["rating"] = r.get("rating")
     if steps is not None:
         out["context"] = r.get("context")
         out["cfg"] = r.get("cfg")
@@ -209,9 +226,25 @@ def register(app: FastAPI, settings: Settings, require_key: Callable, err: Calla
         r = await get_run(st, tid, run_id)
         steps = await st.steps(run_id)
         out = run_out(r, steps)
+        out["feedback"] = [feedback_out(f) for f in await st.feedback(run_id)]
         if "data" in include.split(","):
             out["outcome"]["data"] = await run_data(st, steps)
         return out
+
+    @router.post("/workflow-runs/feedback", status_code=201)
+    async def add_feedback(body: FeedbackIn, tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
+        """An application's user rated a run's answer (Ask AI: "Was this answer useful?")."""
+        if body.run_id:
+            rid = (await get_run(st, tid, body.run_id))["id"]
+        elif body.message_id:
+            rid = await st.run_for_message(tid, body.message_id)
+            if rid is None:
+                raise err(404, "not_found", "No workflow run for this message.")
+        else:
+            raise err(422, "validation_error", "Give the run (run_id) or the application's message (message_id).")
+        comment = (body.comment or "").strip() or None
+        f = await st.add_feedback(tid, rid, {"rating": body.rating, "comment": comment, "source": body.source.strip(), "message_id": body.message_id})
+        return feedback_out(f)
 
     @router.post("/workflow-runs/{run_id}/cancel")
     async def cancel_run(run_id: str, request: Request, tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:

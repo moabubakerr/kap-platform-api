@@ -102,6 +102,7 @@ class WfStore:
         rows = await self.pool.fetch(
             "select count(*) over () as total, "
             "(select jsonb_agg(jsonb_build_array(s.node_id, s.status, s.seq) order by s.seq nulls last, s.node_id) from wf_step s where s.run_id = wf_run.id) as path, "
+            "(select f.rating from wf_feedback f where f.run_id = wf_run.id order by f.created_at desc limit 1) as rating, "
             + _RUN_SELECT.strip().removeprefix("select ")
             + " where tenant_id = $1 and ($2::text is null or workflow_id = $2) and ($5::text is null or trigger = $5)"
             " and ($6::text is null or meta->>'session_id' = $6)"
@@ -171,6 +172,23 @@ class WfStore:
         row = await self.pool.fetchrow(
             "select n, text from prompt_version where tenant_id = $1 and agent = $2 order by n desc limit 1", tenant_id, agent.strip().lower())
         return (row["n"], row["text"]) if row else None
+
+    async def run_for_message(self, tenant_id: str, message_id: str) -> str | None:
+        """The newest run an application started for this message (its meta.message_id), or None."""
+        return await self.pool.fetchval(
+            "select id::text from wf_run where tenant_id = $1 and meta->>'message_id' = $2 order by created_at desc limit 1", tenant_id, message_id)
+
+    async def add_feedback(self, tenant_id: str, run_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        row = await self.pool.fetchrow(
+            """insert into wf_feedback (tenant_id, run_id, rating, comment, source, message_id) values ($1, $2, $3, $4, $5, $6)
+               returning id::text, run_id::text, rating, comment, source, message_id, created_at""",
+            tenant_id, run_id, fields["rating"], fields.get("comment"), fields.get("source") or "", fields.get("message_id"))
+        return dict(row)
+
+    async def feedback(self, run_id: str) -> list[dict[str, Any]]:
+        rows = await self.pool.fetch(
+            "select id::text, run_id::text, rating, comment, source, message_id, created_at from wf_feedback where run_id = $1 order by created_at desc", run_id)
+        return [dict(r) for r in rows]
 
     async def catalogue_rows(self, tenant_id: str, source_name: str, secret_key: str, detail_ids: list[str]) -> list[dict[str, Any]] | None:
         """SCEAI's catalogue rows (indicator_details) for these detail ids, read through the tenant's PostgreSQL
