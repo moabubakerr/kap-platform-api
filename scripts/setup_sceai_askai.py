@@ -460,24 +460,40 @@ def start_ingest(api: Api, pipes: dict[str, dict], colls: dict[str, dict]) -> No
             warn(f"{cname}: could not start a run ({e}); the data source's sync (every minute) picks the files up anyway")
 
 
+def ingest_line(api: Api, colls: dict[str, dict]) -> tuple[bool, str]:
+    """(all files processed, one status line). Failed and cancelled files count as finished."""
+    done_all, line = True, []
+    for cname, _, expect in PLAN:
+        cid = (colls.get(cname) or {}).get("id")
+        if not cid:
+            continue
+        st = file_states(api, cid)
+        total = sum(st.values())
+        final = sum(n for s, n in st.items() if s in FINAL)
+        failed = sum(n for s, n in st.items() if s.startswith("failed"))
+        cancelled = sum(n for s, n in st.items() if s.startswith("cancel"))
+        line.append(f"{cname} {final}/{max(total, expect)} done" + (f", {failed} failed" if failed else "")
+                    + (f", {cancelled} cancelled" if cancelled else ""))
+        if total < expect or final + failed + cancelled < total:
+            done_all = False
+    return done_all, "   " + dt.datetime.now().strftime("%H:%M:%S") + " · " + " · ".join(line)
+
+
+def ingest_status(api: Api, colls: dict[str, dict]) -> None:
+    step("Ingestion (not waiting)")
+    done, line = ingest_line(api, colls)
+    print(line)
+    if not done:
+        warn("not every file is processed: questions about the missing articles will not find them")
+
+
 def wait_ingest(api: Api, colls: dict[str, dict], wait_min: float) -> bool:
     step("Waiting for ingestion")
     deadline = time.time() + wait_min * 60
     print(f"   up to {wait_min:.0f} min (articles are summarised one by one, which takes a while)…")
     while True:
-        done_all, line = True, []
-        for cname, _, expect in PLAN:
-            cid = (colls.get(cname) or {}).get("id")
-            if not cid:
-                continue
-            st = file_states(api, cid)
-            total = sum(st.values())
-            final = sum(n for s, n in st.items() if s in FINAL)
-            failed = sum(n for s, n in st.items() if s.startswith("failed"))
-            line.append(f"{cname} {final}/{max(total, expect)} done" + (f", {failed} failed" if failed else ""))
-            if total < expect or final + failed < total:
-                done_all = False
-        print("   " + dt.datetime.now().strftime("%H:%M:%S") + " · " + " · ".join(line))
+        done_all, line = ingest_line(api, colls)
+        print(line)
         if done_all:
             ok("ingestion finished")
             return True
@@ -798,7 +814,9 @@ def finish(api: Api, a: argparse.Namespace) -> None:
                 versions[wf] = pub.get("v")
         except ApiError:
             pass
-    if not wait_ingest(api, colls, a.ingest_wait):
+    if a.ingest_wait <= 0:  # test and evaluate with what is processed now (e.g. a paused ingestion)
+        ingest_status(api, colls)
+    elif not wait_ingest(api, colls, a.ingest_wait):
         return
     if "askai_workflow" in versions:
         smoke_test(api)
@@ -817,7 +835,7 @@ def main() -> int:
     ap.add_argument("--s3-access-key")
     ap.add_argument("--s3-secret-key")
     ap.add_argument("--draft", action="store_true", help="leave new workflow versions as Draft (Ask AI then runs the newest version anyway)")
-    ap.add_argument("--ingest-wait", type=float, default=45, help="minutes to wait for ingestion (default 45)")
+    ap.add_argument("--ingest-wait", type=float, default=45, help="minutes to wait for ingestion (default 45; 0 = test and evaluate with what is processed now)")
     ap.add_argument("--eval-wait", type=float, default=60, help="minutes to wait for evaluation runs (0 = start them and exit)")
     ap.add_argument("--gate", type=float, default=0.8, help="pass rate reported as the publish gate (default 0.8)")
     ap.add_argument("--skip-eval", action="store_true")
