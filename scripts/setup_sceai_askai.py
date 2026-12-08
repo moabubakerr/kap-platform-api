@@ -709,11 +709,12 @@ def ensure_workflows(api: Api, publish: bool) -> dict[str, str]:
     return out
 
 
-def smoke_test(api: Api) -> None:
-    step("8. Test run: \"What is the latest inflation rate?\" through askai_workflow")
+def smoke_test(api: Api, version: str | None = None) -> None:
+    step(f"8. Test run: \"What is the latest inflation rate?\" through askai_workflow{' ' + version if version else ''}")
     try:
         run = api.plat("POST", "workflow-runs", {"workflow_id": "askai_workflow", "input": "What is the latest inflation rate?",
-                                                 "trigger": "test", "created_by": "setup_sceai_askai"})
+                                                 "trigger": "test", "created_by": "setup_sceai_askai",
+                                                 **({"version": version} if version else {})})
         deadline = time.time() + 300
         while run.get("status") not in ("succeeded", "failed", "cancelled") and time.time() < deadline:
             time.sleep(3)
@@ -811,9 +812,9 @@ def finish(api: Api, a: argparse.Namespace) -> None:
     for wf in ("askai_workflow", "askai_combined", "askai_oxford"):
         try:
             vers = (api.plat("GET", f"workflows/{wf}").get("doc") or {}).get("vers") or []
-            pub = next((v for v in vers if v.get("st") == "Published"), vers[0] if vers else None)
-            if pub:
-                versions[wf] = pub.get("v")
+            # the newest version: a Draft the setup just added is the one to evaluate before publishing
+            if vers:
+                versions[wf] = vers[0].get("v")
         except ApiError:
             pass
     if a.ingest_wait <= 0:  # test and evaluate with what is processed now (e.g. a paused ingestion)
@@ -821,7 +822,7 @@ def finish(api: Api, a: argparse.Namespace) -> None:
     elif not wait_ingest(api, colls, a.ingest_wait):
         return
     if "askai_workflow" in versions:
-        smoke_test(api)
+        smoke_test(api, versions["askai_workflow"])
     if not a.skip_eval:
         evaluate(api, versions, a.eval_wait, a.gate)
     print(f"\n{dt.datetime.now():%Y-%m-%d %H:%M:%S} · done")
