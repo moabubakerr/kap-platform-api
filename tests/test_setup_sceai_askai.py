@@ -215,29 +215,35 @@ def test_regression_set_parses_and_runs_on_ask_ai_only():
 
 
 def test_features_set_covers_the_9_dec_features():
-    """The features of 9 Dec 2026, each with English and Arabic questions, and a case that must NOT ask
-    "Did you mean?" for each one that must: a question naming its indicator gets a plain answer."""
+    """The features of 9 Dec 2026 (percentage points, the template from the facts, the reply language), each
+    with English and Arabic questions. "Did you mean?" was removed the same day: a bare indicator name
+    ("What is GDP?") gets a plain answer with no question back."""
     from kap_platform.evals import score
     cases = setup.cases_from_csv(ROOT / "samples" / "askai_poc" / "eval_askai_features.csv")
     assert len(cases) == 20 and all(c["question"] and c["expected"] and c["tags"] for c in cases)
     by_tag = lambda t: [c for c in cases if t in c["tags"]]
-    assert len(by_tag("did_you_mean")) >= 6 and len(by_tag("points")) >= 6 and len(by_tag("template")) >= 4
-    assert any("arabic" in c["tags"] for c in by_tag("did_you_mean")) and any("arabic" in c["tags"] for c in by_tag("points"))
-    asks = [c for c in by_tag("did_you_mean") if "unambiguous" not in c["tags"]]
-    plain = [c for c in by_tag("did_you_mean") if "unambiguous" in c["tags"]]
-    assert asks and plain
-    assert all(any("did you mean" in t or "هل تقصد" in t for t in c["must_include"]) for c in asks)
-    assert all(any("did you mean" in t or "هل تقصد" in t for t in c["must_not_include"]) for c in plain)
-    # the checks accept the template's own wording ("Did you mean Real GDP or GDP?", "Inflation: 2.98% in Q1 2026")
+    assert len(by_tag("plain")) >= 6 and len(by_tag("points")) >= 6 and len(by_tag("template")) >= 4
+    assert any("arabic" in c["tags"] for c in by_tag("plain")) and any("arabic" in c["tags"] for c in by_tag("points"))
+    assert all(any("did you mean" in t or "هل تقصد" in t for t in c["must_not_include"]) for c in by_tag("plain"))
+    # the checks accept the template's own wording ("Inflation: 2.98% in Q1 2026")
     from kap_platform.workflows import template
-    line = template.choice_line(["Real GDP", "GDP"], False)
-    assert all(c["ok"] for c in score.run_checks("Real GDP was 736.6 Bn QAR in 2025. " + line, asks[0]["must_include"], asks[0]["must_not_include"]))
     q1 = next(c for c in by_tag("template") if "quarterly" in c["tags"] and "arabic" not in c["tags"])
     assert all(c["ok"] for c in score.run_checks(template.HEAD + "\nInflation: 2.98% in Q1 2026", q1["must_include"], q1["must_not_include"]))
     # a points case fails an answer that writes the points with a % sign only through the judge: the numeric
     # terms ignore %, so each points case requires the words instead
     assert all(any("points" in t or "نقطة" in t for t in c["must_include"]) for c in by_tag("points") if "growth_is_percent" not in c["tags"])
     assert ("Ask AI · 9 Dec features", "eval_askai_features.csv", "askai_workflow") in setup.EVAL_SETS
+
+
+def test_the_workflows_have_no_did_you_mean_step():
+    """Removed on 9 Dec 2026 at the user's request (it offered a country benchmark and asked in the wrong
+    language); the tool stays available in the designer, the composer prompt has no rule for candidates."""
+    for build in (setup.wf_main, setup.wf_combined):
+        cfg = build()["cfg"]
+        assert not any(n[3] == "indicator_choice" for n in cfg["nodes"])
+        data = next(n[0] for n in cfg["nodes"] if n[2] == "askai_data_agent")
+        assert [data, "s1", "seq", "", ""] in cfg["edges"]
+    assert "candidates" not in setup.COMPOSER_PROMPT
 
 
 def test_stream_check_reads_the_run_events(monkeypatch):

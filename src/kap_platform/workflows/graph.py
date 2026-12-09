@@ -280,24 +280,20 @@ def language_of(text: str) -> str:
     return "Arabic" if len(_ARABIC_LETTER.findall(text or "")) > len(_LATIN_LETTER.findall(text or "")) else "English"
 
 
-_ARABIC_WORD = re.compile(r"[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]{2,}")
-
-
 def wrong_language(request: str, reply: str) -> str | None:
     """Why a reply with lang = request is not in the user's language, else None: another script than
-    Arabic or Latin; an Arabic sentence in a reply to an English message (9 Dec 2026: the composer asked
-    «هل تقصد …؟» under an English answer); a mostly English reply to an Arabic message (indicator names
-    stay English inside an Arabic sentence, so only a reply with few Arabic letters counts)."""
+    Arabic or Latin, or a reply mostly in the other language: over half of its letters Arabic for an English
+    message, under 30% Arabic for an Arabic one. A name in the other language is fine: indicator names stay
+    English inside an Arabic sentence, and the about agent gives SCEAI's long Arabic name in a short English
+    greeting (9 Dec 2026: a stricter rule, any Arabic word, sent every English greeting to the fallback)."""
     if foreign_script(reply):
         return "another script than Arabic or Latin"
-    if language_of(request) == "English":
-        if _ARABIC_WORD.search(reply or ""):
-            return "Arabic words in a reply to an English message"
-        return None
     arabic, latin = len(_ARABIC_LETTER.findall(reply or "")), len(_LATIN_LETTER.findall(reply or ""))
-    if arabic + latin and arabic < 0.3 * (arabic + latin):
-        return "an English reply to an Arabic message"
-    return None
+    if not arabic + latin:
+        return None
+    if language_of(request) == "English":
+        return "mostly Arabic in a reply to an English message" if arabic > 0.5 * (arabic + latin) else None
+    return "mostly English in a reply to an Arabic message" if arabic < 0.3 * (arabic + latin) else None
 
 
 def agent_prompt(request: str, inputs: list[tuple[str, str, str]], entry_id: str) -> str:

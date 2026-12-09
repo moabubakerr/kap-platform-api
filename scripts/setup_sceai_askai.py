@@ -58,7 +58,7 @@ HERE = pathlib.Path(__file__).resolve().parent.parent
 # ------------------------------------------------------------------ prompts
 DATA_PROMPT = """You are the data step of ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI). You NEVER write the answer and NEVER calculate.
 1. Always start by calling find_indicator for the indicator(s) the question means, even when it uses other words than the name, and even if an earlier turn already found it. Use only an indicator_id that find_indicator returned in this run; never write, guess or reuse an indicator_id yourself. When find_indicator returns the same indicator at several frequencies (A, Q, M), pick by this fixed rule: the frequency the question names (a month → M, a quarter → Q, a year → A); otherwise for the latest value the finest frequency that has data (M, else Q, else A); otherwise, for a trend, a range, or the highest or lowest value, yearly (A). If the indicator has no series at the frequency the question names (e.g. a quarter asked for a monthly indicator), take the finest one it has for the same period: a quarter is its three months, a year its months or quarters (that is a range: rule 3), and say so in "not_found". If a value tool returns "available": false for the first period you ask for, call find_indicator again and check that the id and its frequency fit the question before you go on. Do not report "no value" until you have done that.
-2. Use the value tools to retrieve exactly what is asked: latest value, a period, a change, a comparison, actual vs target. A target only from actual_vs_target for the same indicator, frequency and period as its value; never pair a value with a target of another series, frequency or period, and if the tool gives none, there is none. For a general question about how Qatar's economy is doing (e.g. "How is Qatar's economy doing?"): find Real GDP and inflation, and for each call get_change once with no period (its latest change from the previous period); give both indicators, each with "result" {"kind": "overview", "value": null}. For a question about what an indicator means or measures (e.g. "What does inflation mean?"): call find_indicator, then get_indicator_value once with no period (its latest value), and set "result" to {"kind": "definition", "value": null} and "definition" to a definition found in the tool results, copied exactly, or null.
+2. Use the value tools to retrieve exactly what is asked: latest value, a period, a change, a comparison, actual vs target. A target only from actual_vs_target for the same indicator, frequency and period as its value; never pair a value with a target of another series, frequency or period, and if the tool gives none, there is none. For a general question about how Qatar's economy is doing (e.g. "How is Qatar's economy doing?"): find Real GDP and inflation, and for each call get_change once with no period (its latest change from the previous period); give both indicators, each with "result" {"kind": "overview", "value": null}. For a question about what an indicator means, measures or is (e.g. "What does inflation mean?", "What is GDP?"): call find_indicator, then get_indicator_value once with no period for its latest value at the finest frequency that has data (rule 1: M, else Q, else A), put that value in "values", and set "result" to {"kind": "definition", "value": null} and "definition" to a definition found in the tool results, copied exactly, or null.
 3. For a trend, a range of periods, a comparison of two or more periods of one indicator, or the highest, lowest, peak or average value, with or without a range (e.g. "Compare Real GDP in 2024 and 2025" (from 2024 to 2025), "the inflation trend", "GDP over time", "since 2019", "over the last 3 years", "during 2025", "What was the lowest Real GDP?", "the highest Real GDP since 2019"): call find_indicator, then get_indicator_value exactly once for that indicator with its frequency and no period (its latest value); never ask for other periods: the platform adds every value of the range afterwards. Pick the frequency by rule 1. For that indicator give "values" with the latest value, "result": {"kind": "trend", "value": null} and "series": {"external_id": the external_id find_indicator returned for it, copied exactly, "from": the first year or date the question names or null, "to": the last year or date the question names or null, "last_years": N when the question says "the last N years", else null}. Never work out dates yourself.
 4. Reply ONLY with one compact JSON object on one line, the facts, copied exactly from the tool results; leave out every key you have no value for:
 {"indicators": [{"name": "...", "unit": "...", "external_id": find_indicator's external_id of the indicator you used, copied exactly, "frequency": "A|Q|M" (its frequency), "values": [{"period": "...", "value": ..., "target": only when there is one, "flag": "needs review" only when that value's tool result has "data_quality_warning": true (never for a revision_status or anything else)}], "result": {"kind": "latest|change|comparison|actual_vs_target|trend|definition|...", "value": ...}, "series": only for rule 3, "definition": only for a definition, "source": "..."}], "not_found": only when something could not be found}
@@ -76,8 +76,7 @@ COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are give
 8. When "not_found" says the data has another frequency than the question asked for (e.g. monthly figures for a quarter), say so in one short sentence, then answer from the values given.
 9. For an overview of the economy (the "result" kind is "overview", several indicators): a short summary, not a list of every indicator. In three or four sentences, group the movements (output and growth, prices, public finances, diversification) and give for each group its main figure: the latest value with period and unit, and the direction from the previous period from its "summary". The table under the answer shows every figure, so do not repeat them all. For an indicator in %, give its change in percentage points only. No verdict on the economy as a whole. When the user asks for it briefly ("in short", "briefly", "summarise"), two sentences.
 10. A value may carry SCEAI's own published changes: "yoy_pct" (year-on-year, in %), "yoy_pp" (year-on-year, in percentage points), "prev_pct" or "prev_pp" (from the previous month or quarter). Use them only when the question asks about growth or a change, and then prefer them: they are SCEAI's official figures. Say which change it is (year-on-year, or from the previous quarter or month). A "pp" figure, and the "change" of an indicator whose unit is "%", is in percentage points: write "percentage points" (in Arabic «نقطة مئوية»), never a "%" sign after it. For any other question leave them out.
-11. Never write a unit or "%" without its figure. If the payload has no value for what you would say, leave that sentence out.
-12. When the payload has "candidates" (two or more indicator names), the question could mean any of them and the figures are for the first one. Answer for it as usual, then add one short sentence asking which the user meant, naming every candidate exactly as written. That sentence is in the language of the user's question like the rest of the answer: for an English question "Did you mean A or B?", for an Arabic question «هل تقصد A أم B؟». Never leave the question out."""
+11. Never write a unit or "%" without its figure. If the payload has no value for what you would say, leave that sentence out."""
 
 ARTICLES_PROMPT = """You answer questions from SCEAI's articles on Qatar's economy, using only the search results of the askai_articles collection. Quote figures, names and dates exactly as written and name the article you used. If the articles do not cover the question, say so. Answer in the language of the question. Be short: at most three paragraphs.
 
@@ -660,9 +659,9 @@ OVERVIEW_NP = {"source": CATALOGUE_SOURCE, "collection": "askai_indicators", "na
 PLATFORM_NP = {**AGENT_NP, "run": "platform", "lang": "request"}  # reply in the language of the current message
 # the composer's words are published as they are written (GET …/workflow-runs/{id}/events): Ask AI shows them at once
 COMPOSER_NP = {**PLATFORM_NP, "stream": "1"}
-# the platform's "Did you mean?" step: find_indicator's matches from the data step's trace; when the question could
-# mean another indicator as well (Real GDP / Nominal GDP), the facts get "candidates" and the composer asks
-CHOICE_NP = {"wait": "8 s"}
+# The platform's "Did you mean?" step (indicator_choice, workflows/choice.py) is available in the designer but not
+# in these workflows: on 9 Dec 2026 it offered a country benchmark and asked in the wrong language, and the user
+# had it removed. The composer's rule for "candidates" went with it.
 # "Not confirmed" written from the facts the data step found (a plain template, no model) instead of the fixed text;
 # the fixed text only when there are no facts
 NOT_CONFIRMED_NP = {"action": "Return a template answer", "text": FALLBACK_TEXT, "facts": "1"}
@@ -671,7 +670,7 @@ NOT_CONFIRMED_NP = {"action": "Return a template answer", "text": FALLBACK_TEXT,
 def wf_main() -> dict:
     nodes = [["in", "entry", "Request", "Chat"], ["q1", "tool", "Question rewrite", "rewrite_question"], ["r1", "router", "Router", "Conditional"],
              ["a1", "agent", "askai_about_agent", ""], ["a2", "agent", "askai_articles_agent", ""],
-             ["a3", "agent", "askai_data_agent", ""], ["c1", "tool", "Did you mean?", "indicator_choice"], ["s1", "tool", "Indicator series", "indicator_series"],
+             ["a3", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
              ["o1", "tool", "Economy overview", "economy_overview"], ["d1", "tool", "Indicator details", "indicator_details"],
              ["a4", "agent", "askai_composer_agent", ""],
              ["v1", "review", "Numeric verifier", "Validation"], ["a5", "agent", "askai_followup_agent", ""],
@@ -687,27 +686,26 @@ def wf_main() -> dict:
              # catalogue's unit and definitions, then the composer writes; follow-ups need only the question and
              # the facts: they run alongside the composer and the check, so the answer does not wait for them
              # (the answer's edge into "out" stays first)
-             ["a3", "c1", "seq", "", ""], ["c1", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
+             ["a3", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
              ["v1", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
              ["a1", "out", "seq", "", ""], ["a2", "out", "seq", "", ""], ["f1", "out", "seq", "", ""], ["f2", "out", "seq", "", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["a2", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
-             ["c1", "f2", "fallback", "step fails", ""],
              ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""], ["a4", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""]]
-    np_ = {"r1": router_np({"about": "a1", "articles": "a2", "data": "a3", "overview": "o1", "other": "f1"}), "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "c1": CHOICE_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a4": COMPOSER_NP,
+    np_ = {"r1": router_np({"about": "a1", "articles": "a2", "data": "a3", "overview": "o1", "other": "f1"}), "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a4": COMPOSER_NP,
            # suggestions are optional: a failed follow-up step must not lose the answer
            "a5": {**PLATFORM_NP, "onErr": "Continue without this result"},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
            "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": NOT_CONFIRMED_NP}
-    pos = {"in": [8, 220], "q1": [104, 330], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "c1": [620, 260], "s1": [800, 260], "o1": [800, 360], "d1": [980, 260], "a4": [1160, 260],
-           "v1": [1340, 260], "a5": [1340, 340], "f1": [420, 400], "f2": [1340, 420], "out": [1540, 220]}
+    pos = {"in": [8, 220], "q1": [104, 330], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [620, 260], "o1": [620, 360], "d1": [800, 260], "a4": [980, 260],
+           "v1": [1160, 260], "a5": [1160, 340], "f1": [420, 400], "f2": [1160, 420], "out": [1360, 220]}
     return {"n": "Ask AI", "purpose": "Answers ASK AI's questions: indicators, articles and questions about the assistant",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing", nodes, edges, np_, pos)}
 
 
 def wf_combined() -> dict:
     nodes = [["in", "entry", "Request", "Chat"], ["q1", "tool", "Question rewrite", "rewrite_question"], ["r1", "router", "Router", "Conditional"],
-             ["a1", "agent", "askai_data_agent", ""], ["c1", "tool", "Did you mean?", "indicator_choice"], ["s1", "tool", "Indicator series", "indicator_series"],
+             ["a1", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
              ["o1", "tool", "Economy overview", "economy_overview"], ["d1", "tool", "Indicator details", "indicator_details"],
              ["a3", "agent", "askai_composer_agent", ""], ["v1", "review", "SCEAI", "Validation"],
              ["a4", "agent", "askai_articles_agent", ""], ["a5", "agent", "askai_about_agent", ""],
@@ -724,19 +722,19 @@ def wf_combined() -> dict:
              ["r1", "a1", "cond", COND_DATA, ""], ["r1", "o1", "cond", COND_OVERVIEW, ""], ["r1", "a4", "cond", COND_ARTICLES, ""],
              ["o1", "d1", "seq", "", ""], ["o1", "f2", "fallback", "step fails", ""],
              ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
-             ["a1", "c1", "seq", "", ""], ["c1", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
+             ["a1", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
              ["v1", "out", "seq", "", ""], ["a4", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
              ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["ox", "out", "seq", "", ""], ["f4", "out", "seq", "", ""], ["ox", "f4", "fallback", "step fails", ""],
-             ["a1", "f2", "fallback", "step fails", ""], ["c1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""],
+             ["a1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""],
              ["a3", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""], ["a4", "f2", "fallback", "step fails", ""], ["a5", "f2", "fallback", "step fails", ""]]
-    np_ = {"r1": router_np({"about": "a5", "articles": "a4", "data": "a1", "overview": "o1", "other": "f3"}), "a1": DATA_NP, "c1": CHOICE_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a3": COMPOSER_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
+    np_ = {"r1": router_np({"about": "a5", "articles": "a4", "data": "a1", "overview": "o1", "other": "f3"}), "a1": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a3": COMPOSER_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
            # Oxford down (its MCP server: ConnectError, McpError; 8 Dec 2026): say so in the Oxford half instead of dropping it
            "ox": {**AGENT_NP, "lang": "request"}, "f4": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
            "f2": NOT_CONFIRMED_NP, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
-    pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "c1": [620, 60], "s1": [800, 60], "o1": [800, 150], "d1": [980, 60], "a3": [1160, 60], "v1": [1340, 60], "a4": [420, 160],
-           "a5": [420, 250], "f3": [420, 340], "f2": [1340, 200], "ox": [420, 460], "f4": [860, 460], "out": [1540, 220]}
+    pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "s1": [620, 60], "o1": [620, 150], "d1": [800, 60], "a3": [980, 60], "v1": [1160, 60], "a4": [420, 160],
+           "a5": [420, 250], "f3": [420, 340], "f2": [1160, 200], "ox": [420, 460], "f4": [860, 460], "out": [1360, 220]}
     return {"n": "Ask AI combined", "purpose": "SCEAI's answer and Oxford Economics' view side by side",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing · Parallel", nodes, edges, np_, pos)}
 

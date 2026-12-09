@@ -1037,16 +1037,18 @@ def test_did_you_mean_never_offers_a_benchmark_or_a_demo():
 def test_platform_step_retries_an_arabic_sentence_under_an_english_answer(env):
     """9 Dec 2026 on the stand: for "What is the latest inflation rate?" the composer wrote the answer in
     English and the "Did you mean" question in Arabic. A reply must be in the message's language throughout."""
-    assert graph.wrong_language("What is GDP?", "Real GDP was 736.6 Bn QAR in 2025.\n\nهل تقصد Real GDP أم GDP؟") == "Arabic words in a reply to an English message"
+    assert graph.wrong_language("What is GDP?", "GDP: 736.6 Bn QAR.\n\nهل تقصد الناتج المحلي الإجمالي الحقيقي أم الناتج المحلي الإجمالي الاسمي؟") == "mostly Arabic in a reply to an English message"
     assert graph.wrong_language("What is GDP?", "Real GDP was 736.6 Bn QAR in 2025. Did you mean Real GDP or GDP?") is None
+    # a name in the other language is fine (the about agent gives SCEAI's Arabic name in an English greeting)
+    assert graph.wrong_language("Hello", "Hello! I am ASK AI, the assistant of SCEAI (المجلس الأعلى للشؤون الاقتصادية والاستثمار). I can help with Qatar's economic indicators and SCEAI's articles.") is None
     assert graph.wrong_language("ما هو الناتج المحلي الإجمالي؟", "بلغ الناتج المحلي الإجمالي الحقيقي 736.6 مليار ريال قطري في 2025. هل تقصد Real GDP أم GDP؟") is None
-    assert graph.wrong_language("ما هو الناتج المحلي الإجمالي؟", "Real GDP was 736.6 Bn QAR in 2025.") == "an English reply to an Arabic message"
+    assert graph.wrong_language("ما هو الناتج المحلي الإجمالي؟", "Real GDP was 736.6 Bn QAR in 2025.") == "mostly English in a reply to an Arabic message"
     assert graph.wrong_language("سلام", "สวัสดีค่ะ") == "another script than Arabic or Latin"
     assert graph.wrong_language("What is GDP?", "") is None and graph.wrong_language("ما هو؟", "736.6") is None
     db, model = env["db"], env["model"]
     db["prompts"] = {"writer": ["You write the answer."]}
     c = {**SEQ, "nodes": [n if n[0] != "a" else ["a", "agent", "writer", ""] for n in SEQ["nodes"]], "np": {"a": {"run": "platform", "lang": "request", "retries": "1"}}}
-    model.agent_reply = ["Inflation was 2.6% in April 2026.\n\nهل تقصد التضخم أم التضخم (سنغافورة)؟", "Inflation was 2.6% in April 2026. Did you mean Inflation or Inflation Target?"]
+    model.agent_reply = ["Inflation: 2.6%.\n\nهل تقصد التضخم أم التضخم (سنغافورة)؟ يمكنك أيضاً السؤال عن مؤشر آخر.", "Inflation was 2.6% in April 2026. Did you mean Inflation or Inflation Target?"]
     run = start(env, c, input="What is the latest inflation rate?")
     tick(env, run["id"])
     a = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "a")
