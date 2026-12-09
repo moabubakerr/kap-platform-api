@@ -678,7 +678,12 @@ class Tick:
             if from_facts:
                 await self.finish_step(nid, from_facts, f"Answer written from the facts (template) because {reason}")
                 return
-            await self.finish_step(nid, (p.get("text") or "").strip() or TEMPLATE, f"Template answer returned because {reason}")
+            # text_<step>: the text for requests a router sent to that step (Oxford down on a greeting introduces
+            # Oxford instead of "could not be reached"); text otherwise
+            chosen = {t for s in self.steps.values() if s.kind == "router" and s.status == "done" for t in (s.chosen or [])}
+            routed_text = next(((p.get(f"text_{t}") or "").strip() for t in sorted(chosen) if (p.get(f"text_{t}") or "").strip()), "")
+            await self.finish_step(nid, routed_text or (p.get("text") or "").strip() or TEMPLATE,
+                                   f"Template answer{' for requests routed to ' + ', '.join(self.steps[t].label for t in sorted(chosen) if f'text_{t}' in p) if routed_text else ''} returned because {reason}")
         elif action == "Hand over to a human reviewer":
             await self.set_step(nid, status="waiting", input=graph.combine(ins, self.entry_id), note=f"Waiting for a person to answer, because {reason}")
         else:

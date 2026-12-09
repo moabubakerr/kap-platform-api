@@ -158,6 +158,10 @@ FALLBACK_TEXT = ("ASK AI could not confirm this from SCEAI's approved data. Plea
 SCOPE_TEXT = ("I can help with Qatar's economic indicators, SCEAI's articles and analysis, and Oxford Economics' view. That question is outside what I can answer.\n\n"
               "يمكنني المساعدة في المؤشرات الاقتصادية لدولة قطر ومقالات المجلس وتحليلاته ورؤية أكسفورد إيكونوميكس. هذا السؤال خارج نطاق ما يمكنني الإجابة عنه.")
 OXFORD_DOWN_TEXT = "Oxford Economics' data could not be reached just now. Please try again later."
+# the Oxford step failed on a greeting (its tools unreachable, or no reply): introduce the agent instead of "down"
+OXFORD_GREETING_TEXT = ("Hello! I am ASK AI's Oxford Economics agent. I answer questions about Qatar's economy with Oxford Economics' data and forecasts, "
+                        "for example on GDP growth or inflation.\n\n"
+                        "مرحباً! أنا وكيل أكسفورد إيكونوميكس في ASK AI. أجيب عن الأسئلة حول اقتصاد قطر ببيانات وتوقعات أكسفورد إيكونوميكس، مثل نمو الناتج المحلي الإجمالي أو التضخم.")
 
 COND_ABOUT = "A greeting, thanks, or a question about the assistant itself or what it can do."
 COND_ARTICLES = ("A question about SCEAI's articles or analysis on a specific topic: why something happened, explanations, policy, programmes, outlook, risks or opinion, "
@@ -799,7 +803,8 @@ def wf_combined() -> dict:
              ["v1", "f2", "fallback", "failed", ""], ["a4", "f2", "fallback", "step fails", ""], ["a5", "f2", "fallback", "step fails", ""]]
     np_ = {"r1": router_np({"about": "a5", "articles": "a4", "data": "a1", "overview": "o1", "other": "f3"}), "a1": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a3": COMPOSER_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
            # Oxford down (its MCP server: ConnectError, McpError; 8 Dec 2026): say so in the Oxford half instead of dropping it
-           "ox": {**AGENT_NP, "lang": "request"}, "f4": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT},
+           # text_a5: the request was a greeting (the router chose the Fallback Agent): Oxford introduces itself
+           "ox": {**AGENT_NP, "lang": "request"}, "f4": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT, "text_a5": OXFORD_GREETING_TEXT},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
            "f2": NOT_CONFIRMED_NP, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
     pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "s1": [620, 60], "o1": [620, 150], "d1": [800, 60], "a3": [980, 60], "v1": [1160, 60], "a4": [420, 160],

@@ -245,6 +245,34 @@ def test_failure_path_to_template_fallback(env):
     assert next(s for s in r["steps"] if s["node_id"] == "a")["note"] == "The KAP job failed: tool timeout"
 
 
+def test_template_fallback_text_by_route(env):
+    """text_<step>: a template fallback says something else for requests the router sent to that step
+    (Oxford down on a greeting introduces the Oxford agent instead of "could not be reached")."""
+    kap = env["kap"]
+    c = cfg(
+        [["in", "entry", "", ""], ["r", "router", "Router", ""], ["about", "agent", "doc_agent", ""], ["ind", "agent", "ind_agent", ""],
+         ["ox", "agent", "writer", ""], ["fb", "fallback", "Oxford unavailable", ""], ["out", "output", "", ""]],
+        [["in", "r", "seq", "", ""], ["r", "about", "cond", "hello | hi", ""], ["r", "ind", "cond", "inflation", ""], ["r", "ox", "seq", "", ""],
+         ["about", "out", "seq", "", ""], ["ind", "out", "seq", "", ""], ["ox", "out", "seq", "", ""], ["ox", "fb", "fallback", "", ""], ["fb", "out", "seq", "", ""]],
+        np={"ox": {"retries": "0"}, "fb": {"action": "Return a template answer", "text": "Oxford is down.", "text_about": "I am the Oxford agent."}},
+    )
+    run = start(env, c, input="hello")
+    tick(env, run["id"])
+    kap.finish("doc_agent", "Hi!")
+    kap.finish("writer", None, status="failed", error="tool timeout")
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    fb = next(s for s in r["steps"] if s["node_id"] == "fb")
+    assert r["status"] == "succeeded" and fb["output"] == "I am the Oxford agent." and fb["note"].startswith("Template answer for requests routed to doc_agent returned because")
+    # an economic question: the plain text
+    run = start(env, c, input="inflation?")
+    tick(env, run["id"])
+    kap.finish("ind_agent", "4.1%")
+    kap.finish("writer", None, status="failed", error="tool timeout")
+    tick(env, run["id"])
+    assert next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "fb")["output"] == "Oxford is down."
+
+
 def test_retry_then_success(env):
     kap = env["kap"]
     run = start(env, SEQ)  # default retries: 1

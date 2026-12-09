@@ -180,6 +180,7 @@ def test_oxford_failure_answers_in_the_oxford_half():
     fb = [e[1] for e in cfg["edges"] if e[0] == "ox" and e[2] == "fallback"]
     assert fb == ["f4"] and "oxford" in next(n[2] for n in cfg["nodes"] if n[0] == "f4").lower()
     assert cfg["np"]["f4"]["text"] == setup.OXFORD_DOWN_TEXT and "onErr" not in cfg["np"]["ox"]
+    assert cfg["np"]["f4"]["text_a5"] == setup.OXFORD_GREETING_TEXT  # Oxford down on a greeting: the agent introduces itself
     assert not any(e[0] == "ox" and e[1] == "f2" for e in cfg["edges"])  # SCEAI's own fallback is not involved
 
 
