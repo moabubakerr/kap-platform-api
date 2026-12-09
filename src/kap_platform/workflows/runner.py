@@ -46,7 +46,7 @@ from ..evals.judge import Judge
 from ..evals.runner import callback, evidence_of
 from ..evals.score import answer_text
 from ..kap.client import KapClient, KapError
-from . import choice, decide, details, graph, overview, series, template
+from . import choice, decide, details, graph, grounding, overview, series, template
 from .graph import Step
 from .store import ACTIVE, WfStore
 
@@ -762,10 +762,24 @@ class Tick:
                     except (KapError, KeyError) as exc:
                         log.warning("could not cancel KAP job %s of run %s: %s", s.job_id, self.run["id"], exc)
                 await self.set_step(nid, status="skipped", note=f"{s.note} · stopped: the workflow ended" if s.note else "Stopped: the workflow ended")
+        if status == "succeeded" and answer:
+            self.run_fields["grounding"] = await self.ground(answer)
         self.run_fields.update(status=status, answer=answer, error=error, finished_at=_now())
         await self.st.update_run(self.run["id"], {**self.run_fields, "polls": int(self.run.get("polls") or 0) + 1})
         await self.publish({"ev": "end", "status": status})
         return {"status": status}
+
+    async def ground(self, answer: str) -> dict[str, Any] | None:
+        """The answer's grounding record (grounding.assess), in code: the steps whose text is the answer are not
+        their own evidence, their tool results still are. Never a reason to fail the run."""
+        try:
+            writers = {nid for nid, s in self.steps.items() if s.kind in ("agent", "aggregate", "fallback") and (s.output or "").strip() and s.output.strip() in answer}
+            evidence = await self.evidence(without=writers)
+            outcome = graph.outcome(self.cfg, self.steps)
+            return grounding.assess(answer, graph.with_context(self.question, self.run.get("context")), evidence, outcome, self.run["input"])
+        except Exception as exc:
+            log.warning("could not assess the grounding of run %s: %s", self.run["id"], exc)
+            return None
 
     async def keep(self, status: str, delay: float) -> dict[str, Any]:
         polls = int(self.run.get("polls") or 0) + 1

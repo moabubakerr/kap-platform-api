@@ -25,12 +25,12 @@ log = logging.getLogger(__name__)
 ACTIVE = ("queued", "running", "waiting")
 EVENTS_CHANNEL = "wf_run_events"
 NOTIFY_MAX = 7800
-RUN_FIELDS = ("status", "answer", "error", "fallback_used", "agent_jobs", "polls", "started_at", "finished_at", "question")
+RUN_FIELDS = ("status", "answer", "error", "fallback_used", "agent_jobs", "polls", "started_at", "finished_at", "question", "grounding")
 STEP_FIELDS = ("status", "seq", "input", "output", "note", "chosen", "job_id", "attempts", "started_at", "finished_at")
 
 _RUN_SELECT = """
 select id::text, tenant_id::text, workflow_id, workflow_name, version, trigger, input, question, context, meta, cfg, agents, status, answer, error,
-       fallback_used, agent_jobs, polls, created_by, created_at, started_at, finished_at
+       fallback_used, agent_jobs, polls, created_by, created_at, started_at, finished_at, grounding
   from wf_run
 """
 _STEP_SELECT = """

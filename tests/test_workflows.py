@@ -117,7 +117,7 @@ def test_platform_tools_are_documented_with_their_uses(env):
     c = env["c"]
     assert c.put(f"{BASE}/workflows/test_wf", json={"doc": doc(SERIES)}, headers=AUTH).status_code == 201
     items = c.get(f"{BASE}/platform-tools", headers=AUTH).json()["items"]
-    assert [i["id"] for i in items] == list(graph.PLATFORM_TOOLS)
+    assert [i["id"] for i in items] == [k for k in graph.PLATFORM_TOOLS if k not in tooldocs.HIDDEN] and "indicator_choice" not in [i["id"] for i in items]
     s = next(i for i in items if i["id"] == "indicator_series")
     assert s["label"] == "Indicator series" and s["kind"] == "rule" and s["what"] and s["how"] and s["reads"] and s["produces"]
     assert [x["k"] for x in s["settings"]] == ["collection", "max"]
@@ -310,6 +310,7 @@ def test_validator_failure_goes_to_fallback(env):
     assert o["verified"] is False and o["fallback"] is True and o["by"] == ["Fallback"] and [p["text"] for p in o["parts"]] == [runner.TEMPLATE]
     assert o["checks"] == [{"step": "v", "label": "Numeric verifier", "passed": False, "note": v["note"]}]
     assert env["model"].calls == []  # no model call for this check
+    assert r["grounding"]["assessment"] == "flagged" and r["grounding"]["problems"] == [f"Numeric verifier failed: {v['note']}", "The fallback wrote the answer: Fallback"]
 
     # passing check: 4.17 is the facts' 4.1694 rounded, 2026 is in the question; the answer flows through
     r = checked_run(env, CHECKED, "Inflation was 4.17% in March 2026.")
@@ -317,6 +318,7 @@ def test_validator_failure_goes_to_fallback(env):
     o = r["outcome"]
     assert o["verified"] is True and o["fallback"] is False and o["by"] == ["writer"]
     assert o["checks"][0]["note"] == "Numbers match the source data: passed. all 2 figures match the source data"
+    assert r["grounding"]["assessment"] == "partly" and r["grounding"]["problems"] == ["No source for: Inflation"]  # the facts carry no provenance
     assert o["parts"] == [{"step": "v", "label": "Numeric verifier", "kind": "review", "by": ["writer"], "text": "Inflation was 4.17% in March 2026."}]
 
     # the answer is not its own evidence: a writer alone cannot pass the check with figures nobody returned
@@ -574,6 +576,11 @@ def test_indicator_series_fills_a_trend(env):
     tick(env, run["id"])
     r = get(env, run["id"])
     assert r["status"] == "succeeded" and r["answer"].startswith("Real GDP rose") and r["outcome"]["verified"] is True
+    # the grounding record, measured in code when the run ended: every figure in the series, the indicator sourced (NPC)
+    g = r["grounding"]
+    assert g["assessment"] == "supported" and g["problems"] == [] and (g["figures"], g["found"]) == (4, 4) and (g["indicators"], g["sourced"]) == (1, 1)
+    listed = env["c"].get(f"{BASE}/workflow-runs?trigger=app", headers=AUTH).json()["items"][0]
+    assert listed["grounding"]["assessment"] == "supported"
 
 
 def test_indicator_series_passes_other_facts_on(env):

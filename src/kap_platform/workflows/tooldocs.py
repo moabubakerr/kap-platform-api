@@ -103,7 +103,11 @@ def used_by(workflows: Iterable[Mapping[str, Any]]) -> dict[str, list[dict[str, 
     return out
 
 
+# steps that still run but are not listed on the Tools page ("Did you mean?" left the Ask AI workflows on 9 Dec 2026)
+HIDDEN = {"indicator_choice"}
+
+
 def listing(workflows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The items of GET /platform-tools, in the order of graph.PLATFORM_TOOLS."""
+    """The items of GET /platform-tools, in the order of graph.PLATFORM_TOOLS, without the hidden ones."""
     uses = used_by(workflows)
-    return [{"id": k, **DOCS[k], "used_by": uses.get(k, [])} for k in graph.PLATFORM_TOOLS if k in DOCS]
+    return [{"id": k, **DOCS[k], "used_by": uses.get(k, [])} for k in graph.PLATFORM_TOOLS if k in DOCS and k not in HIDDEN]
