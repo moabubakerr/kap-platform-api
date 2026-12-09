@@ -865,15 +865,21 @@ def cases_from_csv(path: pathlib.Path) -> list[dict]:
                  "tags": split(r.get("tags"))[:10]} for r in csv.DictReader(f) if (r.get("question") or "").strip()]
 
 
+# (test set name, its CSV in samples/askai_poc, the workflow it evaluates)
+EVAL_SETS = (("Ask AI · questions", "eval_askai_workflow.csv", "askai_workflow"),
+             # the cases fixed on 8 Dec 2026 (latest frequency, series, comparisons, overview, units, Arabic, language)
+             ("Ask AI · regression", "eval_askai_regression.csv", "askai_workflow"),
+             # the features of 9 Dec 2026: "Did you mean?", percentage points, the template from the facts
+             # (streaming is checked by scripts/stream_check.py: it is not visible in the answer text)
+             ("Ask AI · 9 Dec features", "eval_askai_features.csv", "askai_workflow"),
+             ("Ask AI · SCEAI and Oxford", "eval_askai_combined.csv", "askai_combined"))
+
+
 def evaluate(api: Api, versions: dict[str, str], wait_min: float, gate: float, only: list[str] | None = None) -> None:
     step("9. Evaluation")
-    sets = (("Ask AI · questions", "eval_askai_workflow.csv", "askai_workflow"),
-            # the cases fixed on 8 Dec 2026 (latest frequency, series, comparisons, overview, units, Arabic, language)
-            ("Ask AI · regression", "eval_askai_regression.csv", "askai_workflow"),
-            ("Ask AI · SCEAI and Oxford", "eval_askai_combined.csv", "askai_combined"))
     have = {s.get("name"): s for s in (api.plat("GET", "eval-sets").get("items") or [])}
     runs = []
-    for name, file, wf in sets:
+    for name, file, wf in EVAL_SETS:
         if only and wf not in only:  # --eval-workflow: only these workflows' test sets
             continue
         path = HERE / "samples" / "askai_poc" / file

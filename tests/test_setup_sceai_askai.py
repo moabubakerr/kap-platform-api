@@ -212,3 +212,56 @@ def test_regression_set_parses_and_runs_on_ask_ai_only():
     known = {"185.2", "185.17", "2.6", "736.6", "715.9"}
     figures = {alt.strip() for c in cases for item in c["must_include"] for alt in item.split("|") if re.fullmatch(r"\d+\.\d+", alt.strip())}
     assert figures == known
+
+
+def test_features_set_covers_the_9_dec_features():
+    """The features of 9 Dec 2026, each with English and Arabic questions, and a case that must NOT ask
+    "Did you mean?" for each one that must: a question naming its indicator gets a plain answer."""
+    from kap_platform.evals import score
+    cases = setup.cases_from_csv(ROOT / "samples" / "askai_poc" / "eval_askai_features.csv")
+    assert len(cases) == 20 and all(c["question"] and c["expected"] and c["tags"] for c in cases)
+    by_tag = lambda t: [c for c in cases if t in c["tags"]]
+    assert len(by_tag("did_you_mean")) >= 6 and len(by_tag("points")) >= 6 and len(by_tag("template")) >= 4
+    assert any("arabic" in c["tags"] for c in by_tag("did_you_mean")) and any("arabic" in c["tags"] for c in by_tag("points"))
+    asks = [c for c in by_tag("did_you_mean") if "unambiguous" not in c["tags"]]
+    plain = [c for c in by_tag("did_you_mean") if "unambiguous" in c["tags"]]
+    assert asks and plain
+    assert all(any("did you mean" in t or "هل تقصد" in t for t in c["must_include"]) for c in asks)
+    assert all(any("did you mean" in t or "هل تقصد" in t for t in c["must_not_include"]) for c in plain)
+    # the checks accept the template's own wording ("Did you mean Real GDP or GDP?", "Inflation: 2.98% in Q1 2026")
+    from kap_platform.workflows import template
+    line = template.choice_line(["Real GDP", "GDP"], False)
+    assert all(c["ok"] for c in score.run_checks("Real GDP was 736.6 Bn QAR in 2025. " + line, asks[0]["must_include"], asks[0]["must_not_include"]))
+    q1 = next(c for c in by_tag("template") if "quarterly" in c["tags"] and "arabic" not in c["tags"])
+    assert all(c["ok"] for c in score.run_checks(template.HEAD + "\nInflation: 2.98% in Q1 2026", q1["must_include"], q1["must_not_include"]))
+    # a points case fails an answer that writes the points with a % sign only through the judge: the numeric
+    # terms ignore %, so each points case requires the words instead
+    assert all(any("points" in t or "نقطة" in t for t in c["must_include"]) for c in by_tag("points") if "growth_is_percent" not in c["tags"])
+    assert ("Ask AI · 9 Dec features", "eval_askai_features.csv", "askai_workflow") in setup.EVAL_SETS
+
+
+def test_stream_check_reads_the_run_events(monkeypatch):
+    """scripts/stream_check.py follows GET …/events: frames, keep-alive comments and the end."""
+    import io
+    import urllib.request
+    spec2 = importlib.util.spec_from_file_location("stream_check", ROOT / "scripts" / "stream_check.py")
+    sc = importlib.util.module_from_spec(spec2)
+    spec2.loader.exec_module(sc)
+    body = (b'event: run\ndata: {"id": "r1", "status": "running"}\n\n'
+            b": keep-alive\n\n"
+            b'event: delta\ndata: {"step": "a4", "label": "askai_composer_agent", "text": "Real GDP was "}\n\n'
+            b'event: delta\ndata: {"step": "a4", "label": "askai_composer_agent", "text": "736.6 Bn QAR in 2025."}\n\n'
+            b'event: end\ndata: {"status": "succeeded"}\n\n'
+            b'event: delta\ndata: {"text": "never read"}\n\n')
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=0: Resp(body))
+    got = list(sc.events("http://x", "k", "/api/t/t/workflow-runs/r1/events", 5))
+    assert [e for e, _ in got] == ["run", "delta", "delta", "end"]
+    assert "".join(d["text"] for e, d in got if e == "delta") == "Real GDP was 736.6 Bn QAR in 2025."
