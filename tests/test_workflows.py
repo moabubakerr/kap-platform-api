@@ -108,6 +108,23 @@ def test_graph_rules():
     assert graph.problems(SERIES, AGENTS) == []  # a tool the platform runs itself is fine
 
 
+# ---------------------------------------------------------------- platform steps
+def test_platform_tools_are_documented_with_their_uses(env):
+    """GET /platform-tools: every step the platform runs itself, what it does, its settings, and the workflows
+    whose published version uses it (the console's Tools page)."""
+    from kap_platform.workflows import tooldocs
+    assert set(tooldocs.DOCS) == set(graph.PLATFORM_TOOLS)
+    c = env["c"]
+    assert c.put(f"{BASE}/workflows/test_wf", json={"doc": doc(SERIES)}, headers=AUTH).status_code == 201
+    items = c.get(f"{BASE}/platform-tools", headers=AUTH).json()["items"]
+    assert [i["id"] for i in items] == list(graph.PLATFORM_TOOLS)
+    s = next(i for i in items if i["id"] == "indicator_series")
+    assert s["label"] == "Indicator series" and s["kind"] == "rule" and s["what"] and s["how"] and s["reads"] and s["produces"]
+    assert [x["k"] for x in s["settings"]] == ["collection", "max"]
+    assert s["used_by"] == [{"workflow": "test_wf", "name": "Test workflow", "version": "v1", "step": "s", "label": "Indicator series"}]
+    assert next(i for i in items if i["id"] == "rewrite_question")["used_by"] == []
+
+
 # ---------------------------------------------------------------- documents
 def test_workflow_documents(env):
     c = env["c"]

@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from ..config import Settings
 from ..kap.client import KapClient
-from . import graph, runner, start
+from . import graph, runner, start, tooldocs
 from .store import ACTIVE
 
 WF_ID = r"^[a-z][a-z0-9_]{2,40}$"
@@ -204,6 +204,13 @@ def register(app: FastAPI, settings: Settings, require_key: Callable, err: Calla
     @router.get("/workflows")
     async def list_workflows(tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
         items = [wf_out(w) for w in await st.list_workflows(tid)]
+        return _page(items, len(items), len(items), 0)
+
+    @router.get("/platform-tools")
+    async def list_platform_tools(tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
+        """The steps the platform runs itself (tool steps of the designer): what each does, its settings, and
+        the workflows that use it. For the console's Tools page."""
+        items = tooldocs.listing(await st.list_workflows(tid))
         return _page(items, len(items), len(items), 0)
 
     @router.get("/workflows/{wf_id}")
