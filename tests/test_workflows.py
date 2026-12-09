@@ -808,6 +808,12 @@ def test_feedback_is_linked_to_the_run(env):
     assert c.post(url, json={"message_id": "no-such", "rating": 4}, headers=AUTH).status_code == 404
     assert c.post(url, json={"rating": 4}, headers=AUTH).status_code == 422
     assert c.post(url, json={"message_id": "m-1", "rating": 6}, headers=AUTH).status_code == 422
+    # the console's Feedback page: every rating of the tenant with its run
+    page = c.get(f"{BASE}/workflow-runs/feedback?limit=1", headers=AUTH).json()
+    assert page["total"] == 2 and page["has_next"] and [f["rating"] for f in page["items"]] == [5]
+    f = c.get(f"{BASE}/workflow-runs/feedback?offset=1", headers=AUTH).json()["items"][0]
+    assert f["rating"] == 2 and f["run_id"] == run["id"] and f["workflow_id"] == run["workflow_id"] and f["input"] == run["input"]
+    assert f["run_status"] in ("queued", "running") and f["meta"]["message_id"] == "m-1" and isinstance(f["created_at"], str)
 
 
 def test_kap_step_reply_in_another_script_is_retried(env):

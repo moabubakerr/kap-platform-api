@@ -115,6 +115,15 @@ class MemoryWfStore:
     async def feedback(self, run_id):
         return [copy.deepcopy(f) for f in reversed(self.db.get("feedback", [])) if f["run_id"] == run_id]
 
+    async def list_feedback(self, tenant_id, limit, offset):
+        fs = [f for f in reversed(self.db.get("feedback", [])) if self.db["runs"][f["run_id"]]["tenant_id"] == tenant_id]
+        out = []
+        for f in fs[offset:offset + limit]:
+            r = self.db["runs"][f["run_id"]]
+            out.append({**copy.deepcopy(f), **{k: copy.deepcopy(r.get(k)) for k in ("workflow_id", "workflow_name", "version", "input", "question", "answer", "meta")},
+                        "run_status": r["status"]})
+        return out, len(fs)
+
     async def published_changes(self, tenant_id, source_name, secret_key, detail_ids):
         return [r for r in self.db.get("published", []) if r["detail_id"] in detail_ids]
 

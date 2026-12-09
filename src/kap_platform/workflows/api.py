@@ -265,6 +265,12 @@ def register(app: FastAPI, settings: Settings, require_key: Callable, err: Calla
             raise err(exc.status, exc.kind, exc.message, exc.data)
         return run_out(await get_run(st, tid, rid), await st.steps(rid))
 
+    @router.get("/workflow-runs/feedback")
+    async def list_feedback(limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
+        """Every rating the applications' users gave (newest first), each with the run it rates: the console's Feedback page."""
+        items, total = await st.list_feedback(tid, limit, offset)
+        return _page([feedback_out(f) for f in items], total, limit, offset)
+
     @router.get("/workflow-runs/{run_id}")
     async def read_run(run_id: str, include: str = "", tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
         r = await get_run(st, tid, run_id)

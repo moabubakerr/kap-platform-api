@@ -198,6 +198,16 @@ class WfStore:
             "select id::text, run_id::text, rating, comment, source, message_id, created_at from wf_feedback where run_id = $1 order by created_at desc", run_id)
         return [dict(r) for r in rows]
 
+    async def list_feedback(self, tenant_id: str, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+        """Every rating in the tenant, newest first, with the run it rates (workflow, version, question, answer)."""
+        rows = await self.pool.fetch(
+            """select count(*) over () as total, f.id::text, f.run_id::text, f.rating, f.comment, f.source, f.message_id, f.created_at,
+                      r.workflow_id, r.workflow_name, r.version, r.input, r.question, r.answer, r.status as run_status, r.meta
+                 from wf_feedback f join wf_run r on r.id = f.run_id
+                where f.tenant_id = $1 order by f.created_at desc limit $2 offset $3""",
+            tenant_id, limit, offset)
+        return [{k: v for k, v in dict(r).items() if k != "total"} for r in rows], (rows[0]["total"] if rows else 0)
+
     async def catalogue_by_names(self, tenant_id: str, source_name: str, secret_key: str, names: list[str]) -> list[dict[str, Any]] | None:
         """SCEAI's catalogue rows whose English name is one of these (any case), through the PostgreSQL source of
         that name. None when no such source exists."""
