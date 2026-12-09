@@ -784,7 +784,9 @@ def wf_combined() -> dict:
     # become ready in the same tick and the data step (earlier in the node list) is submitted first, so Ask AI
     # shows the SCEAI half as soon as it is ready and Oxford's after it.
     # the follow-up rewritten as a standalone question first (its own step: shown in the designer and the run)
-    edges = [["in", "q1", "seq", "", ""], ["q1", "r1", "seq", "", ""], ["r1", "ox", "seq", "except a5", ""],  # no Oxford job for a greeting
+    # Oxford is asked every question, greetings and out-of-scope ones included (user decision, 9 Dec 2026: the
+    # Oxford panel must always answer in Combined mode; "except a5" used to skip it for a greeting)
+    edges = [["in", "q1", "seq", "", ""], ["q1", "r1", "seq", "", ""], ["r1", "ox", "seq", "", ""],
              ["r1", "a1", "cond", COND_DATA, ""], ["r1", "o1", "cond", COND_OVERVIEW, ""], ["r1", "a4", "cond", COND_ARTICLES, ""],
              ["o1", "d1", "seq", "", ""], ["o1", "f2", "fallback", "step fails", ""],
              ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
