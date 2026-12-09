@@ -11,8 +11,8 @@ What it creates (through platform-api, which holds the tenant's KAP token):
     collections    askai_indicators, askai_articles (grouped by article folder, searchable)
     ingestion      a run per collection, then waits until the files are processed
     agents         the agents of the customer document "ASK AI POC - how it works" (AGENT_NAMES below):
-                   Economic Indicator Data Agent (Agent #2), Composer Agent, Article Agent, Fallback Agent,
-                   Follow-up Suggestions, Oxford Economics Connector
+                   Economic_Indicator_Data_Agent (Agent #2), Composer_Agent, Article_Agent, Fallback_Agent,
+                   Follow_up_Suggestions, Oxford_Economics_Connector (KAP allows only letters, digits and _)
   platform-api
     workflows      askai_workflow (ASK AI Orchestration Agent), askai_combined (SCEAI + Oxford), askai_oxford
     evaluation     test sets from samples/askai_poc/*.csv, one run per workflow
@@ -64,12 +64,14 @@ HERE = pathlib.Path(__file__).resolve().parent.parent
 # asked that the workflow and the agents read exactly as that document, names included. One KAP agent per
 # sub-agent that calls the model with tools; Agent #2 is one KAP agent (its matchers, picker and retrieval are
 # its tool calls, seen in the run's trace); the rule steps are the platform's own steps, labelled as in Figure 4.
-DATA_AGENT = "Economic Indicator Data Agent"      # Agent #2
-COMPOSER_AGENT = "Composer Agent"
-ARTICLE_AGENT = "Article Agent"
-FALLBACK_AGENT = "Fallback Agent"                 # greetings and questions about the assistant (the architect's table; not drawn in the customer's figures)
-FOLLOWUP_AGENT = "Follow-up Suggestions"
-OXFORD_AGENT = "Oxford Economics Connector"
+# KAP's rule for an agent's name is ^[a-zA-Z0-9_]+$ (its create and update forms, seen 9 Dec 2026): no spaces or
+# hyphens, so the agents carry the document's names with underscores; the platform's own steps carry them as written.
+DATA_AGENT = "Economic_Indicator_Data_Agent"      # Agent #2
+COMPOSER_AGENT = "Composer_Agent"
+ARTICLE_AGENT = "Article_Agent"
+FALLBACK_AGENT = "Fallback_Agent"                 # greetings and questions about the assistant (the architect's table; not drawn in the customer's figures)
+FOLLOWUP_AGENT = "Follow_up_Suggestions"
+OXFORD_AGENT = "Oxford_Economics_Connector"
 # the names the same agents had until 9 Dec 2026: an agent found under one of them is renamed, not recreated
 RENAMED_FROM = {DATA_AGENT: "askai_data_agent", COMPOSER_AGENT: "askai_composer_agent", ARTICLE_AGENT: "askai_articles_agent",
                 FALLBACK_AGENT: "askai_about_agent", FOLLOWUP_AGENT: "askai_followup_agent", OXFORD_AGENT: "askai_oxford_agent"}
