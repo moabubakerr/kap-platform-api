@@ -75,8 +75,9 @@ COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are give
 7. For a definition (the "result" kind is "definition"): say in one or two sentences what the indicator measures, using the payload's "definition" (in Arabic its "definition_ar" when there is one) and otherwise only its name and unit, then give its latest value with period and unit.
 8. When "not_found" says the data has another frequency than the question asked for (e.g. monthly figures for a quarter), say so in one short sentence, then answer from the values given.
 9. For an overview of the economy (the "result" kind is "overview", several indicators): a short summary, not a list of every indicator. In three or four sentences, group the movements (output and growth, prices, public finances, diversification) and give for each group its main figure: the latest value with period and unit, and the direction from the previous period from its "summary". The table under the answer shows every figure, so do not repeat them all. For an indicator in %, give its change in percentage points only. No verdict on the economy as a whole. When the user asks for it briefly ("in short", "briefly", "summarise"), two sentences.
-10. A value may carry SCEAI's own published changes: "yoy_pct" (year-on-year, in %), "yoy_pp" (year-on-year, in percentage points), "prev_pct" or "prev_pp" (from the previous month or quarter). Use them only when the question asks about growth or a change, and then prefer them: they are SCEAI's official figures. Say which change it is (year-on-year, or from the previous quarter or month); "pp" is in percentage points. For any other question leave them out.
-11. Never write a unit or "%" without its figure. If the payload has no value for what you would say, leave that sentence out."""
+10. A value may carry SCEAI's own published changes: "yoy_pct" (year-on-year, in %), "yoy_pp" (year-on-year, in percentage points), "prev_pct" or "prev_pp" (from the previous month or quarter). Use them only when the question asks about growth or a change, and then prefer them: they are SCEAI's official figures. Say which change it is (year-on-year, or from the previous quarter or month). A "pp" figure, and the "change" of an indicator whose unit is "%", is in percentage points: write "percentage points" (in Arabic «نقطة مئوية»), never a "%" sign after it. For any other question leave them out.
+11. Never write a unit or "%" without its figure. If the payload has no value for what you would say, leave that sentence out.
+12. When the payload has "candidates" (two or more indicator names), the question could mean any of them and the figures are for the first one. Answer for it as usual, then add one short sentence asking which the user meant, naming every candidate exactly as written (in Arabic: «هل تقصد … أم …؟»). Never leave the question out."""
 
 ARTICLES_PROMPT = """You answer questions from SCEAI's articles on Qatar's economy, using only the search results of the askai_articles collection. Quote figures, names and dates exactly as written and name the article you used. If the articles do not cover the question, say so. Answer in the language of the question. Be short: at most three paragraphs.
 
@@ -655,12 +656,20 @@ OVERVIEW_NP = {"source": CATALOGUE_SOURCE, "collection": "askai_indicators", "na
 # prompt, no KAP job. SCEAI runs one KAP agent job at a time, so each of them used to wait behind the data
 # and Oxford agents (Dec 2026: composer 4-15 s in the queue for a 1-3 s answer).
 PLATFORM_NP = {**AGENT_NP, "run": "platform", "lang": "request"}  # reply in the language of the current message
+# the composer's words are published as they are written (GET …/workflow-runs/{id}/events): Ask AI shows them at once
+COMPOSER_NP = {**PLATFORM_NP, "stream": "1"}
+# the platform's "Did you mean?" step: find_indicator's matches from the data step's trace; when the question could
+# mean another indicator as well (Real GDP / Nominal GDP), the facts get "candidates" and the composer asks
+CHOICE_NP = {"wait": "8 s"}
+# "Not confirmed" written from the facts the data step found (a plain template, no model) instead of the fixed text;
+# the fixed text only when there are no facts
+NOT_CONFIRMED_NP = {"action": "Return a template answer", "text": FALLBACK_TEXT, "facts": "1"}
 
 
 def wf_main() -> dict:
     nodes = [["in", "entry", "Request", "Chat"], ["q1", "tool", "Question rewrite", "rewrite_question"], ["r1", "router", "Router", "Conditional"],
              ["a1", "agent", "askai_about_agent", ""], ["a2", "agent", "askai_articles_agent", ""],
-             ["a3", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
+             ["a3", "agent", "askai_data_agent", ""], ["c1", "tool", "Did you mean?", "indicator_choice"], ["s1", "tool", "Indicator series", "indicator_series"],
              ["o1", "tool", "Economy overview", "economy_overview"], ["d1", "tool", "Indicator details", "indicator_details"],
              ["a4", "agent", "askai_composer_agent", ""],
              ["v1", "review", "Numeric verifier", "Validation"], ["a5", "agent", "askai_followup_agent", ""],
@@ -676,26 +685,27 @@ def wf_main() -> dict:
              # catalogue's unit and definitions, then the composer writes; follow-ups need only the question and
              # the facts: they run alongside the composer and the check, so the answer does not wait for them
              # (the answer's edge into "out" stays first)
-             ["a3", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
+             ["a3", "c1", "seq", "", ""], ["c1", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
              ["v1", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
              ["a1", "out", "seq", "", ""], ["a2", "out", "seq", "", ""], ["f1", "out", "seq", "", ""], ["f2", "out", "seq", "", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["a2", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
+             ["c1", "f2", "fallback", "step fails", ""],
              ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""], ["a4", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""]]
-    np_ = {"r1": router_np({"about": "a1", "articles": "a2", "data": "a3", "overview": "o1", "other": "f1"}), "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a4": PLATFORM_NP,
+    np_ = {"r1": router_np({"about": "a1", "articles": "a2", "data": "a3", "overview": "o1", "other": "f1"}), "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "c1": CHOICE_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a4": COMPOSER_NP,
            # suggestions are optional: a failed follow-up step must not lose the answer
            "a5": {**PLATFORM_NP, "onErr": "Continue without this result"},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
-           "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}}
-    pos = {"in": [8, 220], "q1": [104, 330], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [640, 260], "o1": [640, 360], "d1": [860, 260], "a4": [1080, 260],
-           "v1": [1300, 260], "a5": [1300, 340], "f1": [420, 400], "f2": [1300, 420], "out": [1520, 220]}
+           "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": NOT_CONFIRMED_NP}
+    pos = {"in": [8, 220], "q1": [104, 330], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "c1": [620, 260], "s1": [800, 260], "o1": [800, 360], "d1": [980, 260], "a4": [1160, 260],
+           "v1": [1340, 260], "a5": [1340, 340], "f1": [420, 400], "f2": [1340, 420], "out": [1540, 220]}
     return {"n": "Ask AI", "purpose": "Answers ASK AI's questions: indicators, articles and questions about the assistant",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing", nodes, edges, np_, pos)}
 
 
 def wf_combined() -> dict:
     nodes = [["in", "entry", "Request", "Chat"], ["q1", "tool", "Question rewrite", "rewrite_question"], ["r1", "router", "Router", "Conditional"],
-             ["a1", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
+             ["a1", "agent", "askai_data_agent", ""], ["c1", "tool", "Did you mean?", "indicator_choice"], ["s1", "tool", "Indicator series", "indicator_series"],
              ["o1", "tool", "Economy overview", "economy_overview"], ["d1", "tool", "Indicator details", "indicator_details"],
              ["a3", "agent", "askai_composer_agent", ""], ["v1", "review", "SCEAI", "Validation"],
              ["a4", "agent", "askai_articles_agent", ""], ["a5", "agent", "askai_about_agent", ""],
@@ -712,19 +722,19 @@ def wf_combined() -> dict:
              ["r1", "a1", "cond", COND_DATA, ""], ["r1", "o1", "cond", COND_OVERVIEW, ""], ["r1", "a4", "cond", COND_ARTICLES, ""],
              ["o1", "d1", "seq", "", ""], ["o1", "f2", "fallback", "step fails", ""],
              ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
-             ["a1", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
+             ["a1", "c1", "seq", "", ""], ["c1", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
              ["v1", "out", "seq", "", ""], ["a4", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
              ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["ox", "out", "seq", "", ""], ["f4", "out", "seq", "", ""], ["ox", "f4", "fallback", "step fails", ""],
-             ["a1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""],
+             ["a1", "f2", "fallback", "step fails", ""], ["c1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""],
              ["a3", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""], ["a4", "f2", "fallback", "step fails", ""], ["a5", "f2", "fallback", "step fails", ""]]
-    np_ = {"r1": router_np({"about": "a5", "articles": "a4", "data": "a1", "overview": "o1", "other": "f3"}), "a1": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a3": PLATFORM_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
+    np_ = {"r1": router_np({"about": "a5", "articles": "a4", "data": "a1", "overview": "o1", "other": "f3"}), "a1": DATA_NP, "c1": CHOICE_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a3": COMPOSER_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
            # Oxford down (its MCP server: ConnectError, McpError; 8 Dec 2026): say so in the Oxford half instead of dropping it
            "ox": {**AGENT_NP, "lang": "request"}, "f4": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT},
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
-           "f2": {"action": "Return a template answer", "text": FALLBACK_TEXT}, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
-    pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "s1": [640, 60], "o1": [640, 150], "d1": [860, 60], "a3": [1080, 60], "v1": [1300, 60], "a4": [420, 160],
-           "a5": [420, 250], "f3": [420, 340], "f2": [1300, 200], "ox": [420, 460], "f4": [860, 460], "out": [1520, 220]}
+           "f2": NOT_CONFIRMED_NP, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
+    pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "c1": [620, 60], "s1": [800, 60], "o1": [800, 150], "d1": [980, 60], "a3": [1160, 60], "v1": [1340, 60], "a4": [420, 160],
+           "a5": [420, 250], "f3": [420, 340], "f2": [1340, 200], "ox": [420, 460], "f4": [860, 460], "out": [1540, 220]}
     return {"n": "Ask AI combined", "purpose": "SCEAI's answer and Oxford Economics' view side by side",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing · Parallel", nodes, edges, np_, pos)}
 

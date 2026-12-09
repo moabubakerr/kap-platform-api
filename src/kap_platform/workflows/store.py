@@ -5,7 +5,11 @@ in-memory store with the same methods.
 """
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator
 
 import asyncpg
 
@@ -16,7 +20,11 @@ from ..pgsource.source import SourceParams, open_source
 from ..traces.build import Trace, build_trace
 from .graph import Step
 
+log = logging.getLogger(__name__)
+
 ACTIVE = ("queued", "running", "waiting")
+EVENTS_CHANNEL = "wf_run_events"
+NOTIFY_MAX = 7800
 RUN_FIELDS = ("status", "answer", "error", "fallback_used", "agent_jobs", "polls", "started_at", "finished_at", "question")
 STEP_FIELDS = ("status", "seq", "input", "output", "note", "chosen", "job_id", "attempts", "started_at", "finished_at")
 
@@ -242,6 +250,44 @@ class WfStore:
                     where lower(indicator_detail_id) = any($1::text[]) or lower(published_detail_id) = any($1::text[])""",
                 [d.lower() for d in detail_ids])
         return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------ live events of a run (pg_notify)
+    async def publish(self, run_id: str, event: dict[str, Any]) -> None:
+        """Tell whoever follows the run (GET …/workflow-runs/{id}/events) what just happened: a step's status,
+        a piece of a streamed answer. NOTIFY payloads are small (8 kB): text is cut, never split."""
+        body = {**event, "run": run_id}
+        text = json.dumps(body, ensure_ascii=False)
+        if len(text.encode("utf-8")) > NOTIFY_MAX and isinstance(body.get("text"), str):
+            body["text"] = body["text"][:NOTIFY_MAX // 4]
+            text = json.dumps(body, ensure_ascii=False)
+        try:
+            await self.pool.execute("select pg_notify($1, $2)", EVENTS_CHANNEL, text)
+        except Exception as exc:  # a lost event never fails the run: the app polls the run as well
+            log.warning("event of run %s not published: %s", run_id, exc)
+
+    @asynccontextmanager
+    async def subscribe(self, run_id: str) -> AsyncIterator[asyncio.Queue]:
+        """A queue that receives the run's events as they are published, for as long as the block runs
+        (one listening connection from the pool)."""
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+        def on_notify(_conn: Any, _pid: Any, _channel: Any, payload: str) -> None:
+            try:
+                ev = json.loads(payload)
+            except ValueError:
+                return
+            if isinstance(ev, dict) and ev.get("run") == run_id:
+                q.put_nowait(ev)
+
+        conn = await self.pool.acquire()
+        try:
+            await conn.add_listener(EVENTS_CHANNEL, on_notify)
+            try:
+                yield q
+            finally:
+                await conn.remove_listener(EVENTS_CHANNEL, on_notify)
+        finally:
+            await self.pool.release(conn)
 
     async def trace(self, job_id: str) -> Trace | None:
         job = await kap_store.get_job(self.pool, job_id)

@@ -14,7 +14,8 @@ Step settings from the designer that are honoured:
   agent / aggregator  timeout, retries, onErr (Use the failure path | Continue without this result | Stop the workflow)
   agent               run = "platform": one model call with the agent's newest saved prompt (prompt history), no KAP
                       job and no wait in KAP's queue — only for agents without tools; max_tokens (default 1000);
-                      lang = "request": reply in the current message's language (Arabic or English, from its letters)
+                      lang = "request": reply in the current message's language (Arabic or English, from its letters);
+                      stream = 1: the reply is published in pieces while it is written (GET …/workflow-runs/{id}/events)
   aggregator          merge (Merge all results → the aggregator agent combines | First successful result), wait
   router              by (Rule-based conditions → words of the conditions | an agent's name → the model decides), def,
                       rewrite (with a conversation so far: the message becomes a standalone question for every later
@@ -24,8 +25,10 @@ Step settings from the designer that are honoured:
   tool (indicator_series)  collection (KAP collection name, default askai_indicators), max (newest values kept)
   tool (rewrite_question)  with a conversation so far, the message as a standalone question for every later step
   tool (indicator_details) source (the platform's PostgreSQL source holding SCEAI's catalogue, default scai_indicators)
+  tool (indicator_choice)  wait (how long to wait for the data step's trace, default 8 s): "Did you mean?"
   human review        tl, late (Reject the result | Escalate… → keeps waiting; escalation is not available)
-  fallback            action (Return a template answer | Hand over to a human reviewer | Stop …), text
+  fallback            action (Return a template answer | Hand over to a human reviewer | Stop …), text,
+                      facts = 1 (the template is written from the data step's facts when there are any)
   workflow            limits.dur (automatic steps only), limits.steps (KAP jobs), onErr
 """
 from __future__ import annotations
@@ -43,7 +46,7 @@ from ..evals.judge import Judge
 from ..evals.runner import callback, evidence_of
 from ..evals.score import answer_text
 from ..kap.client import KapClient, KapError
-from . import decide, details, graph, overview, series
+from . import choice, decide, details, graph, overview, series, template
 from .graph import Step
 from .store import ACTIVE, WfStore
 
@@ -52,6 +55,8 @@ log = logging.getLogger(__name__)
 TERMINAL = ("succeeded", "failed", "cancelled")
 WAITING_POLL_S = 60
 TEMPLATE = "No answer could be produced for this request. Please try again later or contact the team responsible."
+STREAM_CHUNK = 24  # characters of a streamed reply published together (one NOTIFY each)
+TRACE_WAIT_S = 8.0  # "Did you mean?": how long to wait for the data step's trace before going on without it
 
 
 class Services:
@@ -148,6 +153,11 @@ class Tick:
         for k, v in fields.items():
             setattr(s, k, v)
         await self.st.update_step(self.run["id"], nid, fields)
+        if "status" in fields:  # whoever follows the run live (the app's stream) hears of it at once
+            await self.publish({"ev": "step", "step": nid, "label": s.label, "kind": s.kind, "status": s.status, "note": s.note})
+
+    async def publish(self, event: dict[str, Any]) -> None:
+        await self.st.publish(self.run["id"], event)
 
     def next_seq(self) -> int:
         return max([s.seq for s in self.steps.values() if s.seq is not None] or [-1]) + 1
@@ -320,6 +330,8 @@ class Tick:
             await self.details_step(nid, ins)
         elif kind == "tool" and graph.platform_tool(n) == "economy_overview":
             await self.overview_step(nid)
+        elif kind == "tool" and graph.platform_tool(n) == "indicator_choice":
+            await self.choice_step(nid, ins)
         elif kind == "tool" and graph.platform_tool(n) == "rewrite_question":
             read_as = await self.rewrite()
             note = (read_as.strip() if read_as else
@@ -403,7 +415,8 @@ class Tick:
             await self.answer_directly(writer, (self.steps[writer].input or "") +
                                        f"\n\nYour previous answer was rejected by the check ({check}): {why}.\nPrevious answer:\n{first}\n\n"
                                        "Write it again. Use only figures that appear in the payload, rounded as your instructions say; "
-                                       "never compute a difference, percentage or average yourself.")
+                                       "never compute a difference, percentage or average yourself. A change the payload gives in percentage "
+                                       "points (yoy_pp, prev_pp, the change of an indicator in %) is written as points, never with a % sign.")
             if self.steps[writer].status != "done":
                 await self.fail_step(nid, f"{check}: failed. {why}; the rewrite gave no answer.", policy)
                 return
@@ -434,11 +447,22 @@ class Tick:
             lang = graph.language_of(self.run["input"])
             system = f"{system}\n\nThe user's current message is in {lang}. Write your whole reply in {lang}, whatever the language of earlier turns."
         tries = graph.int_or(self.p(nid).get("retries"), 1) + 1
+        max_tokens = graph.int_or(self.p(nid).get("max_tokens"), 1000)
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        # stream = 1: the reply is published piece by piece as the model writes it (the app shows it at once);
+        # a retry or a rewrite after a failed check first tells the listener to drop what it has
+        streamed = self.p(nid).get("stream") in ("1", "true", "yes", True) and hasattr(await self.model(), "stream")
+        shown = bool(self.steps[nid].output)  # a rewrite: the first answer was already streamed
         why = "the model gave an empty answer"
         for attempt in range(1, tries + 1):
             try:
-                text = await (await self.model()).complete(
-                    [{"role": "system", "content": system}, {"role": "user", "content": prompt}], graph.int_or(self.p(nid).get("max_tokens"), 1000))
+                if streamed:
+                    if shown:
+                        await self.publish({"ev": "replace", "step": nid, "label": name})
+                    text = await self.stream_answer(nid, name, messages, max_tokens)
+                    shown = shown or bool(text.strip())
+                else:
+                    text = await (await self.model()).complete(messages, max_tokens)
             except Exception as exc:  # the model server failed: try again, then the step fails
                 why = f"the model server failed: {exc}"
                 continue
@@ -449,7 +473,28 @@ class Tick:
                 retried = f" after {attempt - 1} retry" if attempt > 1 else ""
                 await self.finish_step(nid, text.strip(), f"Answered on the platform with prompt v{n} (no KAP job){retried}", input=prompt, attempts=attempt)
                 return
+        if streamed and shown:
+            await self.publish({"ev": "replace", "step": nid, "label": name})
         await self.fail_step(nid, f"No answer: {why}.")
+
+    async def stream_answer(self, nid: str, name: str, messages: list[dict[str, str]], max_tokens: int) -> str:
+        """The model's reply, published in pieces (at word boundaries, a few words at a time) while it is written."""
+        parts: list[str] = []
+        pending = ""
+        async for piece in (await self.model()).stream(messages, max_tokens):
+            parts.append(piece)
+            pending += piece
+            if len(pending) >= STREAM_CHUNK:
+                cut = max(pending.rfind(" "), pending.rfind("\n"))
+                if cut > 0:
+                    await self.publish({"ev": "delta", "step": nid, "label": name, "text": pending[:cut + 1]})
+                    pending = pending[cut + 1:]
+        text = "".join(parts)
+        if graph.foreign_script(text):  # the retry replaces it: say so before the listener reads on
+            await self.publish({"ev": "replace", "step": nid, "label": name})
+        elif pending:
+            await self.publish({"ev": "delta", "step": nid, "label": name, "text": pending})
+        return text
 
     async def series_step(self, nid: str, ins: list[tuple[str, str, str]]) -> None:
         """Indicator series: fill in every value of the series the data step's facts ask for, read from
@@ -574,6 +619,48 @@ class Tick:
             log.warning("published changes through source %s failed in run %s: %s", name, self.run["id"], exc)
         await self.finish_step(nid, json.dumps(out, ensure_ascii=False), note)
 
+    async def choice_step(self, nid: str, ins: list[tuple[str, str, str]]) -> None:
+        """Did you mean?: find_indicator's results from the data step's trace decide whether the question
+        could mean another indicator as well (choice.alike); if so the facts get "candidates" and the
+        composer asks. The trace is linked a moment after the job ends: the step waits for it (up to
+        the step's "wait", default 8 s) by staying pending until the next tick."""
+        text = graph.combine(ins, self.entry_id)
+        facts = series.parse_facts(text)
+        if not text or facts is None:
+            await self.finish_step(nid, text or None, "No facts to check; passed on unchanged.")
+            return
+        job = next((self.steps[src].job_id for src, _, _ in ins if src in self.steps and self.steps[src].job_id), None)
+        if not job:
+            await self.finish_step(nid, text, "The facts came from no KAP job (no find_indicator results to compare); passed on unchanged.")
+            return
+        data = await self.st.job_data(job)
+        s = self.steps[nid]
+        started = _ts(s.started_at)
+        waited = (_now() - started).total_seconds() if started else 0.0
+        if not data["ready"] and waited < graph.seconds(self.p(nid).get("wait"), TRACE_WAIT_S):
+            await self.set_step(nid, status="pending", note="Waiting for the data step's trace (find_indicator's matches)")
+            self.deferred.add(nid)
+            return
+        if not data["ready"]:
+            await self.finish_step(nid, text, f"The data step's trace was not ready after {waited:.0f} s; passed on unchanged.")
+            return
+        out, names = choice.apply(facts, data["tools"], self.question)
+        if names:
+            await self.finish_step(nid, json.dumps(out, ensure_ascii=False), "The question could mean " + " or ".join(names) + "; the composer asks which.")
+        else:
+            found = choice.found_indicators(data["tools"])
+            await self.finish_step(nid, text, (f"One indicator fits the question among the {len(found)} found." if len(found) > 1 else
+                                               "find_indicator found one indicator." if found else "No find_indicator results in the trace.") + " Passed on unchanged.")
+
+    async def facts_answer(self) -> str | None:
+        """A plain answer from the newest facts an earlier step produced (template.render), or None."""
+        done = [s for s in self.steps.values() if s.kind in ("agent", "aggregate", "tool") and s.status == "done" and s.output]
+        for s in sorted(done, key=lambda s: -(s.seq or 0)):
+            facts = series.parse_facts(s.output)
+            if facts is not None:
+                return template.render(facts, graph.language_of(self.run["input"]))
+        return None
+
     async def fallback(self, nid: str, request: str, ins: list[tuple[str, str, str]]) -> None:
         p = self.p(nid)
         action = p.get("action") or "Return a template answer"
@@ -582,6 +669,12 @@ class Tick:
         reason = "; ".join(f"{s.label}: {s.note}" for s in failed) or (f"{routed[0].label} chose this path" if routed else "an earlier step failed")
         self.run_fields["fallback_used"] = True
         if action == "Return a template answer":
+            # facts = 1: the figures the data step found, as plain sentences, instead of the fixed text
+            # (the composer's wording failed, not the data); the fixed text when there are no facts
+            from_facts = await self.facts_answer() if str(p.get("facts") or "").lower() in ("1", "true", "yes") else None
+            if from_facts:
+                await self.finish_step(nid, from_facts, f"Answer written from the facts (template) because {reason}")
+                return
             await self.finish_step(nid, (p.get("text") or "").strip() or TEMPLATE, f"Template answer returned because {reason}")
         elif action == "Hand over to a human reviewer":
             await self.set_step(nid, status="waiting", input=graph.combine(ins, self.entry_id), note=f"Waiting for a person to answer, because {reason}")
@@ -632,7 +725,7 @@ class Tick:
             return await self.keep("running", self.poll_s)
         if any(s.status == "waiting" for s in self.steps.values()):
             return await self.keep("waiting", WAITING_POLL_S)
-        if any(s.status == "pending" and s.note and s.note.startswith("KAP is busy") for s in self.steps.values()):
+        if any(s.status == "pending" and s.note and s.note.startswith(("KAP is busy", "Waiting for")) for s in self.steps.values()):
             return await self.keep("running", self.poll_s)
         failed = [s for s in self.steps.values() if s.status == "failed"]
         error = "; ".join(f"{s.label}: {s.note}" for s in failed) or "The workflow could not reach its output (check the connections)."
@@ -668,6 +761,7 @@ class Tick:
                 await self.set_step(nid, status="skipped", note=f"{s.note} · stopped: the workflow ended" if s.note else "Stopped: the workflow ended")
         self.run_fields.update(status=status, answer=answer, error=error, finished_at=_now())
         await self.st.update_run(self.run["id"], {**self.run_fields, "polls": int(self.run.get("polls") or 0) + 1})
+        await self.publish({"ev": "end", "status": status})
         return {"status": status}
 
     async def keep(self, status: str, delay: float) -> dict[str, Any]:

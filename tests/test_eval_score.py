@@ -139,3 +139,31 @@ def test_arabic_vowel_marks_are_ignored():
     """"شكرا" answered "عفواً، يسعدني مساعدتك" failed the check "العفو | عفوا"."""
     from kap_platform.evals.score import term_found
     assert term_found("العفو | عفوا", "عفواً، يسعدني مساعدتك في أي وقت!")
+
+
+def test_judge_streams_a_reply():
+    """The platform's streamed agent steps (runner.stream_answer): the reply in pieces, think blocks left out."""
+    chunks = ["<think>", "weighing", "</think>Real GDP", " was 736.6", " Bn QAR."]
+
+    def body(pieces):
+        lines = [f'data: {json.dumps({"choices": [{"delta": {"content": p}}]})}\n\n' for p in pieces]
+        return "".join(lines) + "data: [DONE]\n\n"
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "qwen72b"}]})
+        assert json.loads(req.content)["stream"] is True
+        return httpx.Response(200, text=body(chunks), headers={"content-type": "text/event-stream"})
+
+    j = Judge(Settings(gateway_default_upstream="http://vllm:8000/", tenants_file="none.yaml"), transport=httpx.MockTransport(handler))
+
+    async def collect():
+        return [p async for p in j.stream([{"role": "user", "content": "q"}], 50)]
+
+    assert "".join(asyncio.run(collect())) == "Real GDP was 736.6 Bn QAR."
+    chunks[:] = ["Real", " GDP was", " 736.6 Bn QAR."]
+    assert asyncio.run(collect()) == ["Real", " GDP was", " 736.6 Bn QAR."]
+    bad = Judge(Settings(gateway_default_upstream="http://vllm:8000/", eval_judge_model="qwen72b", tenants_file="none.yaml"),
+                transport=httpx.MockTransport(lambda req: httpx.Response(503, text="overloaded")))
+    with pytest.raises(RuntimeError, match="503"):
+        asyncio.run(bad.stream([{"role": "user", "content": "q"}], 50).__anext__())

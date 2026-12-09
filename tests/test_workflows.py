@@ -1,6 +1,7 @@
 """Workflows: graph rules, API contract and runs (fake store, KAP and model server)."""
 import asyncio
 import json
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -917,3 +918,182 @@ def test_router_edge_except_skips_a_step_for_some_paths():
     assert graph.advance(c, steps) == (["doc"], ["ind", "x"])  # the greeting: x is skipped
     steps["r"].chosen = ["ind"]
     assert graph.advance(c, steps) == (["ind", "x"], ["doc"])
+
+
+# ---------------------------------------------------------------- the four of 9 Dec 2026: template from the facts, points rule, "Did you mean?", streaming
+from kap_platform.workflows import choice, decide, template  # noqa: E402
+
+M_FACTS = '{"indicators": [{"name": "Inflation", "unit": "%", "frequency": "M", "decimals": 2, "values": [{"period": "2026-03-01", "value": "4.1694", "yoy_pp": "0.52"}]}]}'
+
+
+def test_template_from_the_facts():
+    t = template.render(json.loads(M_FACTS))
+    assert t == "ASK AI could not phrase a full answer. SCEAI's figures:\nInflation: 4.17% in March 2026"
+    ar = template.render(json.loads(M_FACTS), "Arabic")
+    assert ar.startswith("لم يتمكن ASK AI") and "Inflation: 4.17% في مارس 2026" in ar
+    f = {"indicators": [{"name": "Real GDP", "unit": "Bn QAR", "unit_ar": "مليار ريال", "frequency": "Q", "decimals": 1,
+                         "values": [{"period": "2025-10-01", "value": "185.17", "target": "190", "flag": "needs review"}]}], "not_found": "No value for 2026 yet."}
+    assert template.render(f) == ("ASK AI could not phrase a full answer. SCEAI's figures:\nReal GDP: 185.2 Bn QAR in Q4 2025 (target 190 Bn QAR; needs review)\n"
+                                  "No value for 2026 yet.")
+    assert "Real GDP: 185.2 مليار ريال في الربع الرابع 2025 (المستهدف 190 مليار ريال؛ قيد المراجعة)" in template.render(f, "Arabic")
+    trend = {"indicators": [{"name": "Real GDP", "unit": "Bn QAR", "frequency": "A", "decimals": 1, "values": [{"period": "2023-01-01", "value": "696.697"}, {"period": "2025-01-01", "value": "736.638"}],
+                             "summary": {"first": {"period": "2023-01-01", "value": "696.697"}, "last": {"period": "2025-01-01", "value": "736.638"},
+                                         "highest": {"period": "2025-01-01", "value": "736.638"}, "lowest": {"period": "2023-01-01", "value": "696.697"}, "change": "39.941"}}],
+             "candidates": ["Real GDP", "Nominal GDP"]}
+    assert template.render(trend).splitlines()[1:] == ["Real GDP from 2023 to 2025: 696.7 Bn QAR in 2023, 736.6 Bn QAR in 2025; highest 736.6 Bn QAR in 2025, lowest 696.7 Bn QAR in 2023.",
+                                                       "Did you mean Real GDP or Nominal GDP?"]
+    assert template.render({"indicators": []}) is None and template.render(None) is None
+
+
+def test_fallback_writes_the_facts_when_the_composer_fails(env):
+    c = {**CHECKED, "np": {"a": {"retries": "0"}, "v": {"check": "Numbers match the source data"}, "fb": {"text": "Could not confirm.", "facts": "1"}}}
+    run = start(env, c)
+    tick(env, run["id"])
+    env["kap"].finish("ind_agent", M_FACTS)
+    tick(env, run["id"])
+    env["kap"].finish("writer", "Inflation was 4.71% in March 2026.")  # a figure not in the facts: the check fails
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    fb = next(s for s in r["steps"] if s["node_id"] == "fb")
+    assert r["status"] == "succeeded" and r["fallback_used"] and r["answer"] == "ASK AI could not phrase a full answer. SCEAI's figures:\nInflation: 4.17% in March 2026"
+    assert fb["note"].startswith("Answer written from the facts (template) because Numeric verifier:")
+    # the question in Arabic: the template in Arabic
+    run = start(env, c, input="ما هو معدل التضخم في مارس 2026؟")
+    tick(env, run["id"])
+    env["kap"].finish("ind_agent", M_FACTS)
+    tick(env, run["id"])
+    env["kap"].finish("writer", "4.71%")
+    tick(env, run["id"])
+    assert get(env, run["id"])["answer"].startswith("لم يتمكن ASK AI من صياغة إجابة كاملة")
+    # no facts (the data step failed): the fixed text as before
+    run = start(env, {**c, "edges": c["edges"] + [["a", "fb", "fallback", "", ""]]})
+    tick(env, run["id"])
+    env["kap"].finish("ind_agent", None, status="failed", error="x")
+    tick(env, run["id"])
+    tick(env, run["id"])
+    assert get(env, run["id"])["answer"] == "Could not confirm."
+
+
+def test_percentage_points_are_not_written_as_percent():
+    ev = "[Indicator details] " + M_FACTS
+    q = "How has inflation changed?"
+    assert decide.check_numbers("Inflation rose 0.52% year on year to 4.17% in March 2026.", q, ev) == (False, "written with % but the source gives it in percentage points: 0.52")
+    assert decide.check_numbers("Inflation rose 0.52 percentage points year on year to 4.17% in March 2026.", q, ev)[0] is True
+    assert decide.check_numbers("ارتفع التضخم ٠٫٥٢٪ ليبلغ ٤٫١٧٪ في مارس 2026.", q, ev)[0] is False
+    # a figure that is both a rate and a change in points may carry the sign
+    both = ev.replace('"yoy_pp": "0.52"', '"yoy_pp": "4.1694"')
+    assert decide.check_numbers("Inflation was 4.17%, up 4.17% on the year.", q, both)[0] is True
+    # the change of a rate (summary.change) is in points too; its change_pct is per cent
+    trend = '[Indicator series] {"indicators": [{"name": "Inflation", "unit": "%", "values": [], "summary": {"change": "1.2", "change_pct": "40"}}]}'
+    assert decide.check_numbers("It rose by 1.2% over the period.", q, trend)[0] is False
+    assert decide.check_numbers("It rose by 1.2 points (40%) over the period.", q, trend)[0] is True
+    assert decide.percent_figures("4.17 percent, 2.9 per cent, ٣٫١٪, 1,569.5%") == ["4.17", "2.9", "3.1", "1569.5"]
+
+
+FIND = {"tool": "find_indicator", "input": {"text": "GDP"}, "output": [
+    {"indicator_id": "u1", "external_id": GDP, "name_en": "Real GDP", "name_ar": "الناتج المحلي الإجمالي الحقيقي", "frequency": "A"},
+    {"indicator_id": "u2", "external_id": GDP.replace(".a.", ".q."), "name_en": "Real GDP", "frequency": "Q"},
+    {"indicator_id": "u3", "external_id": "cms.0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f.a.overall", "name_en": "Nominal GDP", "name_ar": "الناتج المحلي الإجمالي الاسمي", "frequency": "A"},
+    {"indicator_id": "u4", "external_id": "cms.1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f.a.overall", "name_en": "Non-Hydrocarbon Real GDP", "frequency": "A"},
+    {"indicator_id": "u5", "external_id": "cms.2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f.a.overall", "name_en": "Debt to GDP Ratio", "frequency": "A"},
+]}
+GDP_LATEST = json.loads(GDP_FACTS)
+
+
+def test_did_you_mean_rule():
+    found = choice.found_indicators([FIND])
+    assert [f["name"] for f in found] == ["Real GDP", "Nominal GDP", "Non-Hydrocarbon Real GDP", "Debt to GDP Ratio"]  # A and Q of Real GDP once
+    out, names = choice.apply(GDP_LATEST, [FIND], "What is GDP in 2025?")
+    assert names == ["Real GDP", "Nominal GDP"] and out["candidates"] == names and out["indicators"] == GDP_LATEST["indicators"]
+    for q in ("What is Real GDP in 2025?", "What is nominal GDP?", "How is the economy doing?"):
+        assert choice.apply(GDP_LATEST, [FIND], q)[1] == [], q
+    # Arabic: compared with the Arabic names when find_indicator gives them
+    assert choice.apply(GDP_LATEST, [FIND], "ما هو الناتج المحلي الإجمالي في 2025؟")[1] == ["Real GDP", "Nominal GDP"]
+    assert choice.apply(GDP_LATEST, [FIND], "ما هو الناتج المحلي الإجمالي الحقيقي؟")[1] == []
+    assert choice.apply(GDP_LATEST, [], "What is GDP?")[1] == []
+
+
+CHOICE = cfg(
+    [["in", "entry", "", ""], ["a", "agent", "ind_agent", ""], ["ch", "tool", "Did you mean?", "indicator_choice"], ["b", "agent", "writer", ""], ["out", "output", "", ""]],
+    [["in", "a", "seq", "", ""], ["a", "ch", "seq", "", ""], ["ch", "b", "seq", "", ""], ["b", "out", "seq", "", ""]],
+    np={"b": {"run": "platform"}},
+)
+
+
+def test_did_you_mean_step_waits_for_the_trace(env):
+    env["db"]["prompts"] = {"writer": ["You write the answer."]}
+    run = start(env, CHOICE, input="What is GDP in 2025?", trigger="app")
+    tick(env, run["id"])
+    job = env["kap"].finish("ind_agent", GDP_FACTS)
+    env["db"]["job_data"] = {job["id"]: {"ready": False, "tools": []}}
+    out = tick(env, run["id"])
+    ch = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "ch")
+    assert ch["status"] == "pending" and ch["note"].startswith("Waiting for the data step's trace") and out["status"] == "running"  # polled again
+    env["db"]["job_data"][job["id"]] = {"ready": True, "tools": [FIND]}
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    ch = next(s for s in r["steps"] if s["node_id"] == "ch")
+    assert ch["status"] == "done" and ch["note"] == "The question could mean Real GDP or Nominal GDP; the composer asks which."
+    assert json.loads(ch["output"])["candidates"] == ["Real GDP", "Nominal GDP"] and '"candidates": ["Real GDP", "Nominal GDP"]' in env["model"].calls[-1][1]["content"]
+    assert r["status"] == "succeeded"
+    # the trace never comes: after the wait the facts pass on unchanged
+    run = start(env, CHOICE, input="What is GDP in 2025?")
+    tick(env, run["id"])
+    job = env["kap"].finish("ind_agent", GDP_FACTS)
+    env["db"]["job_data"][job["id"]] = {"ready": False, "tools": []}
+    tick(env, run["id"])
+    env["db"]["steps"][run["id"]]["ch"].started_at = runner._now() - timedelta(seconds=9)
+    tick(env, run["id"])
+    ch = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "ch")
+    assert ch["status"] == "done" and ch["output"] == GDP_FACTS and "was not ready after 9 s" in ch["note"]
+    # one indicator fits: unchanged, and says so
+    run = start(env, CHOICE, input="What is Real GDP in 2025?")
+    tick(env, run["id"])
+    job = env["kap"].finish("ind_agent", GDP_FACTS)
+    env["db"]["job_data"][job["id"]] = {"ready": True, "tools": [FIND]}
+    tick(env, run["id"])
+    ch = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "ch")
+    assert ch["output"] == GDP_FACTS and ch["note"] == "One indicator fits the question among the 4 found. Passed on unchanged."
+
+
+def test_streamed_platform_step_publishes_its_words(env):
+    db, model = env["db"], env["model"]
+    db["prompts"] = {"writer": ["You write the answer."]}
+    c = {**REWRITE, "np": {"b": {"run": "platform", "stream": "1"}, "v": {"check": "Numbers match the source data", "rewrite": "1"}}}
+    model.agent_reply = ["Inflation rose by 0.52 points to 4.17% in March 2026, which is a figure nobody gave.", "Inflation was 4.17% in March 2026."]
+    run = start(env, c, trigger="app")
+    tick(env, run["id"])
+    env["kap"].finish("ind_agent", FACTS)
+    tick(env, run["id"])
+    r = get(env, run["id"])
+    assert r["status"] == "succeeded" and r["answer"] == "Inflation was 4.17% in March 2026." and model.streamed == 2
+    evs = [e for e in db["events"] if e["run"] == run["id"]]
+    kinds = [e["ev"] for e in evs]
+    first_end = kinds.index("replace")
+    assert "".join(e["text"] for e in evs[:first_end] if e["ev"] == "delta") == "Inflation rose by 0.52 points to 4.17% in March 2026, which is a figure nobody gave."
+    assert "".join(e["text"] for e in evs[first_end:] if e["ev"] == "delta") == "Inflation was 4.17% in March 2026."
+    assert all(len(e["text"]) <= 60 and (e["text"].endswith((" ", ".")) ) for e in evs if e["ev"] == "delta")
+    assert {e["ev"] for e in evs} == {"step", "delta", "replace", "end"} and evs[-1] == {"ev": "end", "status": "succeeded", "run": run["id"]}
+    assert [e["status"] for e in evs if e["ev"] == "step" and e["step"] == "b"] == ["done", "done"] and all(e["label"] == "writer" for e in evs if e["ev"] == "delta")
+    # not streamed without the setting: no delta events
+    model.agent_reply = "Inflation was 4.17% in March 2026."
+    run = start(env, REWRITE)
+    tick(env, run["id"])
+    env["kap"].finish("ind_agent", FACTS)
+    tick(env, run["id"])
+    assert not any(e["ev"] == "delta" for e in db["events"] if e["run"] == run["id"]) and model.streamed == 2
+
+
+def test_run_events_endpoint(env):
+    run = start(env, SEQ)
+    tick(env, run["id"])
+    env["kap"].finish("ind_agent", "4.17%")
+    tick(env, run["id"])
+    env["kap"].finish("writer", "Inflation was 4.17%.")
+    tick(env, run["id"])
+    r = env["c"].get(f"{BASE}/workflow-runs/{run['id']}/events", headers=AUTH)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    frames = [f for f in r.text.split("\n\n") if f]
+    assert frames[0].startswith("event: run\ndata: ") and json.loads(frames[0].split("\n", 1)[1][6:])["status"] == "succeeded"
+    assert frames[1] == 'event: end\ndata: {"status": "succeeded"}'
+    assert env["c"].get(f"{BASE}/workflow-runs/{uuid.uuid4()}/events", headers=AUTH).status_code == 404

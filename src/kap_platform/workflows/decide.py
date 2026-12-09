@@ -102,9 +102,82 @@ def _matches(figure: str, sources: set[Decimal]) -> bool:
     return False
 
 
+_PERCENT_SIGN = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|٪|percent\b|per cent\b|بالمائة|بالمئة|في المئة|في المائة)", re.IGNORECASE)
+_DECODER = json.JSONDecoder()
+
+
+def percent_figures(text: str) -> list[str]:
+    """The figures a text writes with a per-cent sign or word ("4.17%", "٤٫١٧٪", "2.9 percent")."""
+    t = _GROUP.sub("", (text or "").translate(_ARABIC))
+    return list(dict.fromkeys(m.group(1) for m in _PERCENT_SIGN.finditer(t)))
+
+
+def facts_in(evidence: str) -> list[dict[str, Any]]:
+    """Every facts payload ({"indicators": [...]}) in the evidence text."""
+    out, i, text = [], 0, evidence or ""
+    while True:
+        i = text.find("{", i)
+        if i < 0:
+            return out
+        try:
+            obj, end = _DECODER.raw_decode(text, i)
+        except ValueError:
+            i += 1
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("indicators"), list):
+            out.append(obj)
+        i = end
+
+
+def _decimal(v: Any) -> Decimal | None:
+    try:
+        return Decimal(str(v)) if v not in (None, "") and not isinstance(v, bool) else None
+    except InvalidOperation:
+        return None
+
+
+def point_sources(facts: list[dict[str, Any]]) -> tuple[set[Decimal], set[Decimal]]:
+    """(figures in percentage points, figures in per cent) in the facts: a value's yoy_pp / prev_pp and the
+    change of an indicator in % are points; a %-indicator's values, yoy_pct / prev_pct and change_pct are per cent."""
+    points: set[Decimal] = set()
+    percent: set[Decimal] = set()
+    for f in facts:
+        for ind in f.get("indicators") or []:
+            if not isinstance(ind, dict):
+                continue
+            rate = str(ind.get("unit") or "").strip() == "%"
+            for v in ind.get("values") or []:
+                if not isinstance(v, dict):
+                    continue
+                for key, into in (("yoy_pp", points), ("prev_pp", points), ("yoy_pct", percent), ("prev_pct", percent)):
+                    d = _decimal(v.get(key))
+                    if d is not None:
+                        into.add(d)
+                if rate:
+                    for key in ("value", "target"):
+                        d = _decimal(v.get(key))
+                        if d is not None:
+                            percent.add(d)
+            s = ind.get("summary") if isinstance(ind.get("summary"), dict) else {}
+            d = _decimal(s.get("change_pct"))
+            if d is not None:
+                percent.add(d)
+            if rate:
+                d = _decimal(s.get("change"))
+                if d is not None:
+                    points.add(d)
+                for key in ("first", "last", "highest", "lowest"):
+                    d = _decimal((s.get(key) or {}).get("value")) if isinstance(s.get(key), dict) else None
+                    if d is not None:
+                        percent.add(d)
+    return points, percent
+
+
 def check_numbers(answer: str, request: str, evidence: str) -> tuple[bool, str]:
     """(passed, reason) for "Numbers match the source data", without a model: every figure in the answer
-    must be in the question or in the earlier steps' results (exactly, or rounded to the figure's decimals)."""
+    must be in the question or in the earlier steps' results (exactly, or rounded to the figure's decimals),
+    and a figure the facts give in percentage points must not be written with a % sign (Ask AI v2's
+    verifier had the same rule: "rose 0.5%" for a rate that rose 0.5 points is a different claim)."""
     figures = list(dict.fromkeys(numbers_in(answer)))
     if not figures:
         return True, "the answer states no figures"
@@ -112,6 +185,11 @@ def check_numbers(answer: str, request: str, evidence: str) -> tuple[bool, str]:
     wrong = [f for f in figures if not _matches(f, sources)]
     if wrong:
         return False, "not in the source data: " + ", ".join(wrong[:10])
+    points, percent = point_sources(facts_in(evidence))
+    if points:
+        as_percent = [f for f in percent_figures(answer) if _matches(f, points) and not _matches(f, percent)]
+        if as_percent:
+            return False, "written with % but the source gives it in percentage points: " + ", ".join(as_percent[:10])
     return True, f"all {len(figures)} figures match the source data"
 
 

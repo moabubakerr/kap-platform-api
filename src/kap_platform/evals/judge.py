@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Iterable
+from typing import Any, AsyncIterator, Iterable
 
 import httpx
 
@@ -115,6 +115,45 @@ class Judge:
             raise RuntimeError(f"model server answered {r.status_code}: {r.text[:200]}")
         content = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
         return _THINK.sub("", content).strip()
+
+    async def stream(self, messages: list[dict[str, str]], max_tokens: int = 400) -> AsyncIterator[str]:
+        """One chat completion streamed (temperature 0): the reply text in pieces as the model writes it,
+        think blocks left out. Raises on HTTP errors (before the first piece) or a broken stream."""
+        model = await self._model()
+        async with self._http.stream("POST", "/v1/chat/completions",
+                                     json={"model": model, "messages": messages, "temperature": 0, "max_tokens": max_tokens, "stream": True}) as r:
+            if r.status_code >= 400:
+                body = (await r.aread()).decode("utf-8", "replace")
+                raise RuntimeError(f"model server answered {r.status_code}: {body[:200]}")
+            thinking: str | None = None  # the text so far while a <think> block may be open
+            seen = ""
+            async for line in r.aiter_lines():
+                line = line.strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    ev = json.loads(data)
+                except ValueError:
+                    continue
+                piece = "".join((ch.get("delta") or {}).get("content") or "" for ch in ev.get("choices") or [])
+                if not piece:
+                    continue
+                if thinking is None and not seen and piece.lstrip().startswith("<"):  # may be a think block
+                    thinking = ""
+                if thinking is not None:
+                    thinking += piece
+                    if "</think>" in thinking:
+                        piece, thinking = _THINK.sub("", thinking), None
+                    elif len(thinking) > 12 and not thinking.lstrip().startswith("<think>"):
+                        piece, thinking = thinking, None  # not a think block after all
+                    else:
+                        continue
+                if piece:
+                    seen += piece
+                    yield piece
 
     async def grade(self, question: str, expected: str, must_include: Iterable[str], answer: str, evidence: str | None) -> dict[str, Any]:
         try:

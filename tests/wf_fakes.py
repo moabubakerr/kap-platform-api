@@ -1,9 +1,11 @@
 """In-memory stand-ins for workflows: store, KAP (agents + jobs), model server."""
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
@@ -141,6 +143,20 @@ class MemoryWfStore:
     async def job_data(self, job_id):
         return copy.deepcopy(self.db.setdefault("job_data", {}).get(job_id, {"ready": True, "tools": []}))
 
+    async def publish(self, run_id, event):
+        self.db.setdefault("events", []).append({**event, "run": run_id})
+        for q in self.db.setdefault("subscribers", {}).get(run_id, []):
+            q.put_nowait({**event, "run": run_id})
+
+    @asynccontextmanager
+    async def subscribe(self, run_id):
+        q: asyncio.Queue = asyncio.Queue()
+        self.db.setdefault("subscribers", {}).setdefault(run_id, []).append(q)
+        try:
+            yield q
+        finally:
+            self.db["subscribers"][run_id].remove(q)
+
 
 class FakeWfKap:
     def __init__(self):
@@ -219,6 +235,13 @@ class FakeModel:
         if isinstance(reply, Exception):
             raise reply
         return reply
+
+    async def stream(self, messages, max_tokens=400):
+        """The agent reply in pieces of one word (as the real server streams tokens)."""
+        text = await self.complete(messages, max_tokens)
+        self.streamed = getattr(self, "streamed", 0) + 1
+        for i, word in enumerate(text.split(" ")):
+            yield (" " if i else "") + word
 
     async def aclose(self):
         pass

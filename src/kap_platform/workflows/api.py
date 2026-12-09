@@ -7,19 +7,21 @@
                                                                     (an application sends trigger "app", context and meta)
   GET                 /api/t/{tid}/workflow-runs/{id}               with one entry per step and the outcome (graph.outcome);
                                                                     ?include=data adds outcome.data: the agents' tool results (run_data)
+  GET                 /api/t/{tid}/workflow-runs/{id}/events        Server-Sent Events while the run goes: run, step, delta, replace, end
   POST                /api/t/{tid}/workflow-runs/{id}/cancel
   POST                /api/t/{tid}/workflow-runs/{id}/steps/{node}/review   a person approves or rejects a waiting step
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Callable, Literal
+from typing import Any, AsyncIterator, Callable, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import Settings
@@ -131,6 +133,41 @@ async def run_data(st: Any, steps: dict[str, graph.Step]) -> dict[str, Any]:
     return {"ready": ready, "steps": out}
 
 
+KEEPALIVE_S = 10.0
+EVENTS_MAX_S = 600.0
+
+
+def sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+
+
+async def event_stream(st: Any, tid: str, run: dict[str, Any]) -> AsyncIterator[str]:
+    """The frames of GET …/workflow-runs/{id}/events (see run_events)."""
+    rid = run["id"]
+    if run["status"] not in ACTIVE:
+        yield sse("run", run_out(run, await st.steps(rid)))
+        yield sse("end", {"status": run["status"]})
+        return
+    async with st.subscribe(rid) as events:
+        yield sse("run", run_out(run, await st.steps(rid)))  # subscribed first, then the state: nothing is missed between the two
+        started = asyncio.get_running_loop().time()
+        while asyncio.get_running_loop().time() - started < EVENTS_MAX_S:
+            try:
+                ev = await asyncio.wait_for(events.get(), KEEPALIVE_S)
+            except asyncio.TimeoutError:
+                current = await st.get_run(tid, rid)  # a missed end (the notify lost): the stored run decides
+                if current is None or current["status"] not in ACTIVE:
+                    yield sse("end", {"status": (current or {}).get("status") or "unknown"})
+                    return
+                yield ": keep-alive\n\n"
+                continue
+            name = str(ev.pop("ev", "") or "message")
+            ev.pop("run", None)
+            yield sse(name, ev)
+            if name == "end":
+                return
+
+
 def wf_out(w: dict[str, Any]) -> dict[str, Any]:
     return {"id": w["id"], "doc": w["doc"], "last_run": w.get("last_run"), "created_at": w.get("created_at"), "updated_at": w.get("updated_at")}
 
@@ -230,6 +267,17 @@ def register(app: FastAPI, settings: Settings, require_key: Callable, err: Calla
         if "data" in include.split(","):
             out["outcome"]["data"] = await run_data(st, steps)
         return out
+
+    @router.get("/workflow-runs/{run_id}/events")
+    async def run_events(run_id: str, request: Request, tid: str = Depends(tenant), st: Any = Depends(store)) -> StreamingResponse:
+        """The run as it happens, as Server-Sent Events: first `run` (its state now), then `step` (a step's
+        status changed), `delta` (a piece of a streamed answer: step, label, text), `replace` (drop what was
+        streamed: a retry or a rewrite follows) and `end` (the run finished: status), with a comment every
+        few seconds to keep the connection open. An application shows the composer's words as they are
+        written and still reads the finished run (GET …/{id}) for the answer, which is authoritative."""
+        r = await get_run(st, tid, run_id)
+        return StreamingResponse(event_stream(st, tid, r), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @router.post("/workflow-runs/feedback", status_code=201)
     async def add_feedback(body: FeedbackIn, tid: str = Depends(tenant), st: Any = Depends(store)) -> dict[str, Any]:
