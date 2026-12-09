@@ -12,6 +12,10 @@ decides, in code, whether another indicator fitted the question just as well:
 "Non-Hydrocarbon Real GDP" (two extra words) or "Debt to GDP Ratio" are not offered for "GDP". An Arabic
 question is compared with the indicators' Arabic names when find_indicator gives them; without them nothing
 is offered (no guess). Pure: no I/O; the runner reads the trace.
+
+Never offered (9 Dec 2026, "Did you mean Inflation or Inflation (Singapore)?" on the stand): a country
+benchmark of the same indicator (its id ends in the country instead of ".overall", or its name is the other
+name plus a bracketed country), and catalogue leftovers named Demo, Test, Benchmark, Archived, Dataset…
 """
 from __future__ import annotations
 
@@ -26,6 +30,10 @@ STOP_AR = {"في", "من", "إلى", "على", "عن", "مع", "أو", "ما", "
 _LATIN = re.compile(r"[a-z0-9]+")
 _ARABIC = re.compile(r"[ء-يٱ-ۓ]+")  # letters only: not ؟ ، or the digits
 _CMS = re.compile(r"^(cms\.[0-9a-f]{32})\.", re.IGNORECASE)
+_SERIES = re.compile(r"^[a-z0-9_]+\.[^.]+\.[amq]\.([a-z0-9_]+)$", re.IGNORECASE)  # <source>.<indicator>.<freq>.<dimension>
+_BRACKETED = re.compile(r"\s*\([^()]*\)\s*$")
+# names that are not indicators to offer: a demo or test entry, a benchmark line, an archived or deleted one
+JUNK = {"demo", "test", "test1", "benchmark", "archived", "archive", "delete", "deleted", "dataset", "datasets", "old", "copy"}
 
 
 def tokens(text: Any) -> set[str]:
@@ -71,9 +79,28 @@ def found_indicators(tools: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
             if not name or name.lower() in seen:
                 continue
             seen.add(name.lower())
-            m = _CMS.match(str(r.get("external_id") or ""))
-            out.append({"name": name, "name_ar": str(r.get("name_ar") or "").strip(), "key": m.group(1).lower() if m else None})
+            ext = str(r.get("external_id") or "")
+            m = _CMS.match(ext)
+            out.append({"name": name, "name_ar": str(r.get("name_ar") or "").strip(), "key": m.group(1).lower() if m else None,
+                        "country": is_benchmark(ext, str(r.get("dimension") or r.get("country") or r.get("country_en") or ""))})
     return out
+
+
+def is_benchmark(external_id: str, dimension: str = "") -> bool:
+    """A country benchmark series (ids end in the country; Qatar's own series end in ".overall")."""
+    if dimension.strip() and dimension.strip().lower() not in ("overall", "qatar"):
+        return True
+    m = _SERIES.match(external_id.strip())
+    return bool(m) and m.group(1).lower() != "overall"
+
+
+def offerable(f: Mapping[str, Any], others: list[Mapping[str, Any]]) -> bool:
+    """Whether an indicator may be offered as a candidate: not a country benchmark, not a catalogue leftover,
+    and not another indicator's name plus a bracketed country or dimension."""
+    if f.get("country") or tokens(f["name"]) & JUNK:
+        return False
+    base = _BRACKETED.sub("", f["name"]).strip().lower()
+    return not (base != f["name"].strip().lower() and any(o is not f and o["name"].strip().lower() == base for o in others))
 
 
 def chosen(facts: Mapping[str, Any], found: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -110,7 +137,7 @@ def apply(facts: Mapping[str, Any], tools: list[Mapping[str, Any]], question: st
     picks = chosen(facts, found)
     names: list[str] = []
     for p in picks:
-        others = [f["name"] for f in found if f is not p and f not in picks and alike(question, p, f)]
+        others = [f["name"] for f in found if f is not p and f not in picks and offerable(f, found) and alike(question, p, f)]
         if others:
             names += [p["name"]] + others
     names = list(dict.fromkeys(names))[:MAX_CANDIDATES]

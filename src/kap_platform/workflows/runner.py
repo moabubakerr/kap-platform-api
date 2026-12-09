@@ -196,8 +196,9 @@ class Tick:
         status = job.get("status")
         if status == "succeeded":
             text = answer_text(job.get("result"))
-            if text and self.p(nid).get("lang") == "request" and graph.foreign_script(text):
-                await self.retry_or_fail(nid, "The reply was not in the user's language (another script than Arabic or Latin).")
+            why_wrong = graph.wrong_language(self.run["input"], text) if text and self.p(nid).get("lang") == "request" else None
+            if why_wrong:
+                await self.retry_or_fail(nid, f"The reply was not in the user's language ({why_wrong}).")
                 return
             if text:
                 await self.finish_step(nid, text, f"KAP job {str(s.job_id)[:8]} answered")
@@ -466,8 +467,9 @@ class Tick:
             except Exception as exc:  # the model server failed: try again, then the step fails
                 why = f"the model server failed: {exc}"
                 continue
-            if own_language and graph.foreign_script(text):
-                why = "the reply was not in the user's language (another script than Arabic or Latin)"
+            why_wrong = graph.wrong_language(self.run["input"], text) if own_language else None
+            if why_wrong:
+                why = f"the reply was not in the user's language ({why_wrong})"
                 continue
             if text.strip():
                 retried = f" after {attempt - 1} retry" if attempt > 1 else ""
@@ -490,7 +492,8 @@ class Tick:
                     await self.publish({"ev": "delta", "step": nid, "label": name, "text": pending[:cut + 1]})
                     pending = pending[cut + 1:]
         text = "".join(parts)
-        if graph.foreign_script(text):  # the retry replaces it: say so before the listener reads on
+        if self.p(nid).get("lang") == "request" and graph.wrong_language(self.run["input"], text):
+            # the retry replaces it: say so before the listener reads on
             await self.publish({"ev": "replace", "step": nid, "label": name})
         elif pending:
             await self.publish({"ev": "delta", "step": nid, "label": name, "text": pending})

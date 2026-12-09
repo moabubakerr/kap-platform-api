@@ -1013,6 +1013,46 @@ def test_did_you_mean_rule():
     assert choice.apply(GDP_LATEST, [], "What is GDP?")[1] == []
 
 
+def test_did_you_mean_never_offers_a_benchmark_or_a_demo():
+    """9 Dec 2026 on the stand: "Did you mean Inflation or Inflation (Singapore)?" A country benchmark of
+    the same indicator, a demo or test entry, or a bracketed variant of the pick is never a candidate."""
+    cpi = "cms.e4293295fb4346b07ac508dec461c23d.m.overall"
+    find = {"tool": "find_indicator", "output": [
+        {"external_id": cpi, "name_en": "Inflation", "frequency": "M"},
+        {"external_id": cpi.replace(".overall", ".singapore"), "name_en": "Inflation (Singapore)", "frequency": "M"},
+        {"external_id": "cms.a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1.m.overall", "name_en": "Inflation (Saudi Arabia)", "frequency": "M"},  # no country in the id
+        {"external_id": "cms.b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2.a.overall", "name_en": "Inflation Demo", "frequency": "A"},
+        {"external_id": "cms.c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3.a.overall", "name_en": "Inflation Target", "frequency": "A"},
+    ]}
+    facts = {"indicators": [{"name": "Inflation", "unit": "%", "external_id": cpi, "values": [{"period": "2026-04-01", "value": "2.6"}]}]}
+    assert choice.is_benchmark(cpi.replace(".overall", ".singapore")) and not choice.is_benchmark(cpi)
+    assert choice.is_benchmark("x", "United Arab Emirates") and not choice.is_benchmark("x", "Overall")
+    assert [f["name"] for f in choice.found_indicators([find]) if f["country"]] == ["Inflation (Singapore)"]
+    # the one real alternative ("Inflation Target") is still offered
+    assert choice.apply(facts, [find], "What is the latest inflation rate?")[1] == ["Inflation", "Inflation Target"]
+    without = {**find, "output": [r for r in find["output"] if r["name_en"] != "Inflation Target"]}
+    assert choice.apply(facts, [without], "What is the latest inflation rate?")[1] == []
+
+
+def test_platform_step_retries_an_arabic_sentence_under_an_english_answer(env):
+    """9 Dec 2026 on the stand: for "What is the latest inflation rate?" the composer wrote the answer in
+    English and the "Did you mean" question in Arabic. A reply must be in the message's language throughout."""
+    assert graph.wrong_language("What is GDP?", "Real GDP was 736.6 Bn QAR in 2025.\n\nهل تقصد Real GDP أم GDP؟") == "Arabic words in a reply to an English message"
+    assert graph.wrong_language("What is GDP?", "Real GDP was 736.6 Bn QAR in 2025. Did you mean Real GDP or GDP?") is None
+    assert graph.wrong_language("ما هو الناتج المحلي الإجمالي؟", "بلغ الناتج المحلي الإجمالي الحقيقي 736.6 مليار ريال قطري في 2025. هل تقصد Real GDP أم GDP؟") is None
+    assert graph.wrong_language("ما هو الناتج المحلي الإجمالي؟", "Real GDP was 736.6 Bn QAR in 2025.") == "an English reply to an Arabic message"
+    assert graph.wrong_language("سلام", "สวัสดีค่ะ") == "another script than Arabic or Latin"
+    assert graph.wrong_language("What is GDP?", "") is None and graph.wrong_language("ما هو؟", "736.6") is None
+    db, model = env["db"], env["model"]
+    db["prompts"] = {"writer": ["You write the answer."]}
+    c = {**SEQ, "nodes": [n if n[0] != "a" else ["a", "agent", "writer", ""] for n in SEQ["nodes"]], "np": {"a": {"run": "platform", "lang": "request", "retries": "1"}}}
+    model.agent_reply = ["Inflation was 2.6% in April 2026.\n\nهل تقصد التضخم أم التضخم (سنغافورة)؟", "Inflation was 2.6% in April 2026. Did you mean Inflation or Inflation Target?"]
+    run = start(env, c, input="What is the latest inflation rate?")
+    tick(env, run["id"])
+    a = next(s for s in get(env, run["id"])["steps"] if s["node_id"] == "a")
+    assert a["status"] == "done" and a["output"].startswith("Inflation was 2.6% in April 2026. Did you mean") and "after 1 retry" in a["note"]
+
+
 CHOICE = cfg(
     [["in", "entry", "", ""], ["a", "agent", "ind_agent", ""], ["ch", "tool", "Did you mean?", "indicator_choice"], ["b", "agent", "writer", ""], ["out", "output", "", ""]],
     [["in", "a", "seq", "", ""], ["a", "ch", "seq", "", ""], ["ch", "b", "seq", "", ""], ["b", "out", "seq", "", ""]],

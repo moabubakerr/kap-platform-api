@@ -77,7 +77,7 @@ COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are give
 9. For an overview of the economy (the "result" kind is "overview", several indicators): a short summary, not a list of every indicator. In three or four sentences, group the movements (output and growth, prices, public finances, diversification) and give for each group its main figure: the latest value with period and unit, and the direction from the previous period from its "summary". The table under the answer shows every figure, so do not repeat them all. For an indicator in %, give its change in percentage points only. No verdict on the economy as a whole. When the user asks for it briefly ("in short", "briefly", "summarise"), two sentences.
 10. A value may carry SCEAI's own published changes: "yoy_pct" (year-on-year, in %), "yoy_pp" (year-on-year, in percentage points), "prev_pct" or "prev_pp" (from the previous month or quarter). Use them only when the question asks about growth or a change, and then prefer them: they are SCEAI's official figures. Say which change it is (year-on-year, or from the previous quarter or month). A "pp" figure, and the "change" of an indicator whose unit is "%", is in percentage points: write "percentage points" (in Arabic «نقطة مئوية»), never a "%" sign after it. For any other question leave them out.
 11. Never write a unit or "%" without its figure. If the payload has no value for what you would say, leave that sentence out.
-12. When the payload has "candidates" (two or more indicator names), the question could mean any of them and the figures are for the first one. Answer for it as usual, then add one short sentence asking which the user meant, naming every candidate exactly as written (in Arabic: «هل تقصد … أم …؟»). Never leave the question out."""
+12. When the payload has "candidates" (two or more indicator names), the question could mean any of them and the figures are for the first one. Answer for it as usual, then add one short sentence asking which the user meant, naming every candidate exactly as written. That sentence is in the language of the user's question like the rest of the answer: for an English question "Did you mean A or B?", for an Arabic question «هل تقصد A أم B؟». Never leave the question out."""
 
 ARTICLES_PROMPT = """You answer questions from SCEAI's articles on Qatar's economy, using only the search results of the askai_articles collection. Quote figures, names and dates exactly as written and name the article you used. If the articles do not cover the question, say so. Answer in the language of the question. Be short: at most three paragraphs.
 
@@ -140,7 +140,7 @@ COND_ARTICLES = ("A question about SCEAI's articles or analysis on a specific to
                  "including what the articles say about global events, markets, stock indices, tariffs, currencies or banks. "
                  "Not a general question about how Qatar's economy is doing: that is answered from the indicators.")
 COND_DATA = ("A question about SCEAI's economic indicators: a value, a period, a trend or change, a comparison of periods, growth, actual vs target, "
-             "what an indicator means, a list of indicators, or how a part of the economy that an indicator measures is doing "
+             "what an indicator means or is (\"What is GDP?\", \"What is inflation?\"), a list of indicators, or how a part of the economy that an indicator measures is doing "
              "(e.g. exports outside oil and gas, tourism). English or Arabic.")
 COND_OVERVIEW = ("A general question about how Qatar's economy is doing, did or performed overall, now or in a given year or quarter, naming no single indicator "
                  "(e.g. \"How is Qatar's economy doing?\", \"What about the economy in 2024?\", \"How was the economy in Q4 2025?\"). English or Arabic.")
@@ -152,6 +152,8 @@ ROUTER_EXAMPLES = [
     ("Hello", "about"), ("What can you do?", "about"), ("مرحبا، ماذا يمكنك أن تفعل؟", "about"),
     ("What is Qatar's latest inflation rate?", "data"), ("ما هو معدل التضخم الأخير في قطر؟", "data"),
     ("Compare Real GDP in 2024 and 2025", "data"), ("What does inflation mean?", "data"), ("Show the Real GDP trend over time", "data"),
+    # 9 Dec 2026: "What is GDP?" went out of scope (the only question with no period, verb or figure): a bare indicator name is a data question
+    ("What is GDP?", "data"), ("What is inflation?", "data"), ("ما هو الناتج المحلي الإجمالي؟", "data"), ("Government revenues", "data"),
     ("How is Qatar's economy doing?", "overview"), ("What about the economy in 2024?", "overview"), ("كيف حال الاقتصاد القطري؟", "overview"),
     ("How are non-oil exports doing?", "data"), ("How are exports outside oil and gas doing?", "data"), ("How is tourism doing?", "data"),
     ("Why did inflation fall?", "articles"), ("What has SCEAI written about tourism?", "articles"), ("ما هي أسباب ارتفاع التضخم؟", "articles"),

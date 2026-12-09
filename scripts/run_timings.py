@@ -4,6 +4,7 @@
     python3 scripts/run_timings.py                      # last 3 Ask AI runs in SCEAI, any trigger
     python3 scripts/run_timings.py --trigger app -n 5   # only runs Ask AI started
     python3 scripts/run_timings.py --trigger app -n 1 --trace   # and inside each agent step: model and tool calls
+    python3 scripts/run_timings.py --trigger app -n 1 --notes   # and each step's note (e.g. why "Did you mean?" passed on)
     python3 scripts/run_timings.py --tenant <id> --workflow askai_workflow
 
 Reads the platform API key from .env (PLATFORM_API_KEYS) like setup_sceai_askai.py.
@@ -59,6 +60,7 @@ def main() -> int:
     ap.add_argument("--trigger", default="", help="app (Ask AI), test, eval, api (default: any)")
     ap.add_argument("-n", type=int, default=3, help="how many runs (default 3)")
     ap.add_argument("--trace", action="store_true", help="also break each agent step down: queue wait, model calls (tokens), tool calls")
+    ap.add_argument("--notes", action="store_true", help="also print each step's note (why it passed facts on, waited, retried or failed)")
     a = ap.parse_args()
     key = api_key(pathlib.Path(a.env))
     if not key:
@@ -84,6 +86,8 @@ def main() -> int:
             d = secs(s.get("started_at"), s.get("finished_at"))
             att = f" · {s['attempts']} attempts" if (s.get("attempts") or 0) > 1 else ""
             print(f"  {s['kind'][:8]:8} {s['label'][:25]:25} {(f'{d:7.1f} s' if d is not None else '      -  ')} {s['status']}{att}")
+            if a.notes and s.get("note"):
+                print(f"           {str(s['note'])[:300]}")
             if a.trace and s.get("job_id"):
                 print_trace(a.url, key, s["job_id"])
     return 0
