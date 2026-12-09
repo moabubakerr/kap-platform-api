@@ -71,4 +71,6 @@ def test_refusals(c):
     assert c.get(f"{BASE}/x", headers={}).status_code == 401
     assert c.get("/api/t/00000000-0000-0000-0000-000000000000/prompt-versions/x", headers=AUTH).status_code == 404
     assert c.post(f"{BASE}/x", json={"text": ""}, headers=AUTH).status_code == 422
-    assert c.get(f"{BASE}/bad%20name", headers=AUTH).status_code == 422
+    assert c.get(f"{BASE}/bad%3Fname%3D1", headers=AUTH).status_code == 422
+    assert c.get(f"{BASE}/%20leading", headers=AUTH).status_code == 422
+    assert c.get(f"{BASE}/Composer%20Agent", headers=AUTH).status_code == 200  # the customer document's names have spaces

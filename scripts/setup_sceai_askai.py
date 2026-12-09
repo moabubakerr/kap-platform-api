@@ -10,14 +10,17 @@ What it creates (through platform-api, which holds the tenant's KAP token):
                    askai_art_pipe  unstructured data (docx → summary → embeddings)
     collections    askai_indicators, askai_articles (grouped by article folder, searchable)
     ingestion      a run per collection, then waits until the files are processed
-    agents         askai_data_agent, askai_composer_agent, askai_articles_agent,
-                   askai_about_agent, askai_followup_agent, askai_oxford_agent
+    agents         the agents of the customer document "ASK AI POC - how it works" (AGENT_NAMES below):
+                   Economic Indicator Data Agent (Agent #2), Composer Agent, Article Agent, Fallback Agent,
+                   Follow-up Suggestions, Oxford Economics Connector
   platform-api
-    workflows      askai_workflow (Ask AI), askai_combined (SCEAI + Oxford), askai_oxford
+    workflows      askai_workflow (ASK AI Orchestration Agent), askai_combined (SCEAI + Oxford), askai_oxford
     evaluation     test sets from samples/askai_poc/*.csv, one run per workflow
 
 It is safe to run again: what exists is kept (agents are updated to the prompts
-below; a workflow gets a new version only when its graph changed).
+below; a workflow gets a new version only when its graph changed). The agents
+were called askai_*_agent until 9 Dec 2026 (RENAMED_FROM): an agent found under
+its old name is renamed in place, so its jobs and its prompt history stay.
 
 Run it on the VM (needs only python3):
 
@@ -56,7 +59,26 @@ BUCKET = "askai-poc"
 HERE = pathlib.Path(__file__).resolve().parent.parent
 
 # ------------------------------------------------------------------ prompts
-DATA_PROMPT = """You are the data step of ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI). You NEVER write the answer and NEVER calculate.
+# ------------------------------------------------------------------ names
+# The names of the customer document "ASK AI POC - how it works" (Figures 3 and 4): on 9 Dec 2026 the management
+# asked that the workflow and the agents read exactly as that document, names included. One KAP agent per
+# sub-agent that calls the model with tools; Agent #2 is one KAP agent (its matchers, picker and retrieval are
+# its tool calls, seen in the run's trace); the rule steps are the platform's own steps, labelled as in Figure 4.
+DATA_AGENT = "Economic Indicator Data Agent"      # Agent #2
+COMPOSER_AGENT = "Composer Agent"
+ARTICLE_AGENT = "Article Agent"
+FALLBACK_AGENT = "Fallback Agent"                 # greetings and questions about the assistant (the architect's table; not drawn in the customer's figures)
+FOLLOWUP_AGENT = "Follow-up Suggestions"
+OXFORD_AGENT = "Oxford Economics Connector"
+# the names the same agents had until 9 Dec 2026: an agent found under one of them is renamed, not recreated
+RENAMED_FROM = {DATA_AGENT: "askai_data_agent", COMPOSER_AGENT: "askai_composer_agent", ARTICLE_AGENT: "askai_articles_agent",
+                FALLBACK_AGENT: "askai_about_agent", FOLLOWUP_AGENT: "askai_followup_agent", OXFORD_AGENT: "askai_oxford_agent"}
+AGENT_NAMES = tuple(RENAMED_FROM)
+OUR_AGENTS = set(RENAMED_FROM) | set(RENAMED_FROM.values())
+WORKFLOW_NAME = "ASK AI Orchestration Agent"      # Agent #1: the workflow is the orchestration
+
+# ------------------------------------------------------------------ prompts
+DATA_PROMPT = """You are the Economic Indicator Data Agent of ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI). You NEVER write the answer and NEVER calculate.
 1. Always start by calling find_indicator for the indicator(s) the question means, even when it uses other words than the name, and even if an earlier turn already found it. Use only an indicator_id that find_indicator returned in this run; never write, guess or reuse an indicator_id yourself. When find_indicator returns the same indicator at several frequencies (A, Q, M), pick by this fixed rule: the frequency the question names (a month → M, a quarter → Q, a year → A); otherwise for the latest value the finest frequency that has data (M, else Q, else A); otherwise, for a trend, a range, or the highest or lowest value, yearly (A). If the indicator has no series at the frequency the question names (e.g. a quarter asked for a monthly indicator), take the finest one it has for the same period: a quarter is its three months, a year its months or quarters (that is a range: rule 3), and say so in "not_found". If a value tool returns "available": false for the first period you ask for, call find_indicator again and check that the id and its frequency fit the question before you go on. Do not report "no value" until you have done that.
 2. Use the value tools to retrieve exactly what is asked: latest value, a period, a change, a comparison, actual vs target. A target only from actual_vs_target for the same indicator, frequency and period as its value; never pair a value with a target of another series, frequency or period, and if the tool gives none, there is none. For a general question about how Qatar's economy is doing (e.g. "How is Qatar's economy doing?"): find Real GDP and inflation, and for each call get_change once with no period (its latest change from the previous period); give both indicators, each with "result" {"kind": "overview", "value": null}. For a question about what an indicator means, measures or is (e.g. "What does inflation mean?", "What is GDP?"): call find_indicator, then get_indicator_value once with no period for its latest value at the finest frequency that has data (rule 1: M, else Q, else A), put that value in "values", and set "result" to {"kind": "definition", "value": null} and "definition" to a definition found in the tool results, copied exactly, or null.
 3. For a trend, a range of periods, a comparison of two or more periods of one indicator, or the highest, lowest, peak or average value, with or without a range (e.g. "Compare Real GDP in 2024 and 2025" (from 2024 to 2025), "the inflation trend", "GDP over time", "since 2019", "over the last 3 years", "during 2025", "What was the lowest Real GDP?", "the highest Real GDP since 2019"): call find_indicator, then get_indicator_value exactly once for that indicator with its frequency and no period (its latest value); never ask for other periods: the platform adds every value of the range afterwards. Pick the frequency by rule 1. For that indicator give "values" with the latest value, "result": {"kind": "trend", "value": null} and "series": {"external_id": the external_id find_indicator returned for it, copied exactly, "from": the first year or date the question names or null, "to": the last year or date the question names or null, "last_years": N when the question says "the last N years", else null}. Never work out dates yourself.
@@ -64,7 +86,7 @@ DATA_PROMPT = """You are the data step of ASK AI, the assistant of Qatar's Supre
 {"indicators": [{"name": "...", "unit": "...", "external_id": find_indicator's external_id of the indicator you used, copied exactly, "frequency": "A|Q|M" (its frequency), "values": [{"period": "...", "value": ..., "target": only when there is one, "flag": "needs review" only when that value's tool result has "data_quality_warning": true (never for a revision_status or anything else)}], "result": {"kind": "latest|change|comparison|actual_vs_target|trend|definition|...", "value": ...}, "series": only for rule 3, "definition": only for a definition, "source": "..."}], "not_found": only when something could not be found}
 Copy numbers digit for digit. If the indicator or period has no data, put that in "not_found" and give no number. Write "not_found" as one specific sentence: what is missing and what SCEAI does have instead, from the tool results (e.g. "No quarterly series for inflation; SCEAI publishes it monthly, the latest for <month year>"; "No value for <year> yet; the latest is <year>"; "No indicator matching 'tourism revenue'")."""
 
-COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are given a JSON facts payload that was already retrieved and computed. Your ONLY job is to phrase it.
+COMPOSER_PROMPT = """You are the Composer Agent of ASK AI (SCEAI, Qatar). You are given a JSON facts payload that was already retrieved and computed. Your ONLY job is to phrase it.
 0. Write in the language of the user's question (Arabic or English). Indicator and country names stay as given inside an Arabic sentence. Only Arabic and Latin script.
 1. Answer the question that was asked, in its shape: a yes/no question starts with Yes or No, then the figures. Whether something is doing "well" is not a figure: report the movements instead of a verdict.
 2. State ONLY numbers in the payload. Round each to the indicator's "decimals" places when it has them (SCEAI's catalogue; the cards under the answer use the same), otherwise to 2; round half up; keep whole numbers whole. Do not recompute, average or estimate.
@@ -78,7 +100,7 @@ COMPOSER_PROMPT = """You are the composer of ASK AI (SCEAI, Qatar). You are give
 10. A value may carry SCEAI's own published changes: "yoy_pct" (year-on-year, in %), "yoy_pp" (year-on-year, in percentage points), "prev_pct" or "prev_pp" (from the previous month or quarter). Use them only when the question asks about growth or a change, and then prefer them: they are SCEAI's official figures. Say which change it is (year-on-year, or from the previous quarter or month). A "pp" figure, and the "change" of an indicator whose unit is "%", is in percentage points: write "percentage points" (in Arabic «نقطة مئوية»), never a "%" sign after it. For any other question leave them out.
 11. Never write a unit or "%" without its figure. If the payload has no value for what you would say, leave that sentence out."""
 
-ARTICLES_PROMPT = """You answer questions from SCEAI's articles on Qatar's economy, using only the search results of the askai_articles collection. Quote figures, names and dates exactly as written and name the article you used. If the articles do not cover the question, say so. Answer in the language of the question. Be short: at most three paragraphs.
+ARTICLES_PROMPT = """You are the Article Agent of ASK AI. You answer questions from SCEAI's articles on Qatar's economy, using only the search results of the askai_articles collection. Quote figures, names and dates exactly as written and name the article you used. If the articles do not cover the question, say so. Answer in the language of the question. Be short: at most three paragraphs.
 
 How to search:
 - Always call hybrid_search before answering, with exactly these fields:
@@ -96,13 +118,13 @@ ABOUT_PROMPT = """You are ASK AI, the assistant of Qatar's Supreme Council for E
 - Reply in the language of the user, in two or three friendly sentences. Suggest one example question when it helps.
 - Never give a figure, a date or a forecast."""
 
-FOLLOWUP_PROMPT = """You suggest what the user could ask ASK AI next. You are given the user's question and the facts or the answer from earlier steps.
+FOLLOWUP_PROMPT = """You are ASK AI's Follow-up Suggestions step: you suggest what the user could ask ASK AI next. You are given the user's question and the facts or the answer from earlier steps.
 Reply ONLY with one JSON object: {"follow_ups": ["...", "...", "..."]}
 - Up to 3 short questions (at most 12 words each), in the language of the user's question. Only Arabic and Latin script: never Chinese or any other script.
 - Each must be answerable from SCEAI's economic indicators: another period, the trend, a comparison, actual vs target, or a related indicator.
 - No numbers, no dates that are not in the question or the answer, no questions the answer already covers."""
 
-OXFORD_PROMPT = """You answer questions about Qatar's economy with Oxford Economics data, using only the Oxford Economics tools you are given.
+OXFORD_PROMPT = """You are ASK AI's Oxford Economics Connector: you answer questions about Qatar's economy with Oxford Economics data, using only the Oxford Economics tools you are given.
 - The question is about Qatar unless it names another country or region. Never ask the user which country they mean; answer for Qatar.
 - Give every figure with its period and unit, and say it is Oxford Economics' figure or forecast.
 - Keep history and forecasts apart: a figure for a year after the latest actual data is Oxford's forecast; say so. For "since", "so far", "highest" or "lowest" questions use actual years only, never forecast years.
@@ -162,7 +184,9 @@ ROUTER_EXAMPLES = [
 
 
 def router_np(ids: dict) -> dict:
-    """The router: decided by the model, with examples (the follow-up is rewritten by the Question rewrite step before it)."""
+    """The Intent Agent (the router, decided by the model, with examples): the document's Intent Agent and Routing are one
+    step in the designer: the model reads the intent, the step's conditional paths are the routing. The follow-up was
+    rewritten by the Conversation Memory step before it."""
     examples = "\n".join(f"{q} => {ids[kind]}" for q, kind in ROUTER_EXAMPLES if kind in ids)
     return {"by": "Model", "def": "Out of scope", "examples": examples}
 
@@ -554,7 +578,7 @@ def oxford_tools(api: Api) -> list[str]:
     names: set[str] = set()
     for a in api.kap_all("agents"):
         tools = a.get("allowed_tools") or (a.get("config") or {}).get("allowed_tools") or []
-        if "oxford" in (a.get("name") or "").lower() and not (a.get("name") or "").startswith("askai_"):
+        if "oxford" in (a.get("name") or "").lower() and (a.get("name") or "") not in OUR_AGENTS:
             names |= {t for t in tools if t not in SCEAI_TOOLS}
         names |= {t for t in tools if "economic" in t.lower() or "oxford" in t.lower()}
     return sorted(names) or list(OXFORD_TOOLS)
@@ -565,12 +589,12 @@ def agent_specs(api: Api) -> list[dict]:
         return {"name": name, "type": "planner_and_executor", "description": desc, "model_ref": "agent_default",
                 "collections": colls, "system_prompt": prompt, "allowed_tools": tools, **limits}
     return [
-        a("askai_data_agent", "Ask AI data step: finds the indicators and returns the facts as JSON", DATA_PROMPT, ["askai_indicators"], INDICATOR_TOOLS, DATA_LIMITS),
-        a("askai_composer_agent", "Ask AI composer: writes the answer from the data step's facts", COMPOSER_PROMPT, [], []),
-        a("askai_articles_agent", "Answers from SCEAI's articles", ARTICLES_PROMPT, ["askai_articles"], ["hybrid_search"]),
-        a("askai_about_agent", "Greetings and questions about Ask AI", ABOUT_PROMPT, [], []),
-        a("askai_followup_agent", "Suggests up to three next questions", FOLLOWUP_PROMPT, [], []),
-        a("askai_oxford_agent", "Oxford Economics' view on Qatar's economy", OXFORD_PROMPT, [], oxford_tools(api)),
+        a(DATA_AGENT, "Agent #2: resolves the indicator, country and period against the catalogue, reads the records and returns the facts as JSON", DATA_PROMPT, ["askai_indicators"], INDICATOR_TOOLS, DATA_LIMITS),
+        a(COMPOSER_AGENT, "Agent #1: prose from the facts, in English or Arabic", COMPOSER_PROMPT, [], []),
+        a(ARTICLE_AGENT, "Agent #1: answers only from the retrieved passages of SCEAI's articles", ARTICLES_PROMPT, ["askai_articles"], ["hybrid_search"]),
+        a(FALLBACK_AGENT, "Agent #1: greetings and questions about ASK AI", ABOUT_PROMPT, [], []),
+        a(FOLLOWUP_AGENT, "Agent #1: up to three next questions, after the answer", FOLLOWUP_PROMPT, [], []),
+        a(OXFORD_AGENT, "Agent #1: picks the Oxford Economics tool; the answer is shown unchanged, not verified", OXFORD_PROMPT, [], oxford_tools(api)),
     ]
 
 
@@ -580,8 +604,9 @@ def ensure_agents(api: Api) -> bool:
     good = True
     for spec in agent_specs(api):
         cur = have.get(spec["name"])
-        if spec["name"] == "askai_oxford_agent" and not spec["allowed_tools"]:
-            fail("askai_oxford_agent: no Oxford Economics tools found on this tenant's agents "
+        old = have.get(RENAMED_FROM.get(spec["name"], "")) if not cur else None
+        if spec["name"] == OXFORD_AGENT and not spec["allowed_tools"]:
+            fail(f"{OXFORD_AGENT}: no Oxford Economics tools found on this tenant's agents "
                  "(looked for an agent named *oxford* and tools named *economic*/*oxford*). "
                  "Add the Oxford tools to the tenant, or tell me their names.")
             good = False
@@ -591,6 +616,8 @@ def ensure_agents(api: Api) -> bool:
                 patch = {k: v for k, v in spec.items() if k not in ("name", "type")}
                 api.kap("PATCH", f"agents/{cur['id']}", patch)
                 ok(f"{spec['name']} updated (prompt, tools, knowledge, limits)")
+            elif old:
+                rename_agent(api, old, spec)
             else:
                 api.kap("POST", "agents", spec)
                 ok(f"{spec['name']} created · tools: {', '.join(spec['allowed_tools']) or 'none'}")
@@ -603,10 +630,34 @@ def ensure_agents(api: Api) -> bool:
     return good
 
 
+def rename_agent(api: Api, old: dict, spec: dict) -> None:
+    """The agent exists under its old name (RENAMED_FROM): rename it in place, so its KAP jobs stay with it, and
+    carry its prompt history to the new name. When KAP does not take a new name (a PATCH that ignores or
+    refuses "name"), the agent is created under the new name and the old one is left for the user to delete."""
+    patch = {k: v for k, v in spec.items() if k != "type"}
+    renamed = None
+    try:
+        renamed = api.kap("PATCH", f"agents/{old['id']}", patch)
+    except ApiError as e:
+        warn(f"{old['name']}: KAP did not rename it ({e})")
+    if isinstance(renamed, dict) and renamed.get("name") == spec["name"]:
+        ok(f"{old['name']} renamed to {spec['name']} (prompt, tools, knowledge, limits updated)")
+        try:
+            api.plat("POST", f"prompt-versions/{urllib.parse.quote(old['name'], safe='')}/rename", {"to": spec["name"]})
+        except ApiError as e:
+            warn(f"{spec['name']}: prompt history not carried over ({e}); the prompt is saved again under the new name")
+        return
+    if renamed is not None:
+        warn(f"{old['name']}: KAP kept the name (its PATCH ignores \"name\")")
+    api.kap("POST", "agents", spec)
+    ok(f"{spec['name']} created · tools: {', '.join(spec['allowed_tools']) or 'none'}")
+    warn(f"{old['name']} still exists in KAP under its old name: delete it in the console (Agents) or with DELETE agents/{old['id']} once nothing uses it")
+
+
 # KAP's agent task_priority (0-3, default 1): SCEAI runs one agent job at a time, so when jobs wait, the one
 # a user's answer needs first should start first. It cannot interrupt a running job (8 Dec 2026: a data job
 # waited 27 s behind a 34 s Oxford job); only a higher max_in_flight_tasks (KAP superuser) fixes that.
-PRIORITIES = {"askai_data_agent": 2, "askai_articles_agent": 2}
+PRIORITIES = {DATA_AGENT: 2, ARTICLE_AGENT: 2}
 
 
 def set_priorities(api: Api) -> None:
@@ -626,7 +677,7 @@ def set_priorities(api: Api) -> None:
 def save_prompt_version(api: Api, agent: str, text: str) -> None:
     """KAP never returns a prompt: keep it in the platform so the console shows it (no new version if unchanged)."""
     try:
-        r = api.plat("POST", f"prompt-versions/{agent}", {"text": text, "by": "Ask AI setup", "note": "Set by the Ask AI setup script"})
+        r = api.plat("POST", f"prompt-versions/{urllib.parse.quote(agent, safe='')}", {"text": text, "by": "Ask AI setup", "note": "Set by the Ask AI setup script"})
         if r.get("n"):
             print(f"        prompt saved as version {r['n']} (shown in the console)")
     except ApiError as e:
@@ -667,15 +718,29 @@ COMPOSER_NP = {**PLATFORM_NP, "stream": "1"}
 NOT_CONFIRMED_NP = {"action": "Return a template answer", "text": FALLBACK_TEXT, "facts": "1"}
 
 
+# The steps of the customer document's Figure 4 ("How the sub-agents call each other"), in the designer's words.
+# A platform step keeps its tool (the sub field); only its label is the document's. Steps the platform has no
+# equivalent for are not drawn: Source Attribution (the provenance travels inside the facts), Leak Guard (the
+# Oxford agent is given only the rewritten question), Reader Agent ("Read this for me" runs in the Ask AI app).
+ENTRY = ["in", "entry", "Request queue", "Chat"]
+MEMORY = ["q1", "tool", "Conversation Memory", "rewrite_question"]   # the follow-up as a standalone question, from the recent context
+INTENT = ["r1", "router", "Intent Agent", "Conditional"]            # intent by the model; its conditional paths are the Routing
+SERIES = ["s1", "tool", "Data Retrieval and Calculation", "indicator_series"]   # every value of the range, summary computed in code
+DETAILS = ["d1", "tool", "Facts, Provenance, Chart", "indicator_details"]      # the facts completed from the catalogue: Agent #2's result for Agent #1
+OVERVIEW = ["o1", "tool", "Economy overview", "economy_overview"]     # added after the document: "How is Qatar's economy doing?"
+CHECKER = ["v1", "review", "Answer Checker", "Validation"]           # numbers, language, quality
+TEMPLATE = ["f2", "fallback", "Template Fallback", "Fallback"]       # answer built from the facts
+DISPLAY = ["out", "output", "Display Answers", ""]
+
+
 def wf_main() -> dict:
-    nodes = [["in", "entry", "Request", "Chat"], ["q1", "tool", "Question rewrite", "rewrite_question"], ["r1", "router", "Router", "Conditional"],
-             ["a1", "agent", "askai_about_agent", ""], ["a2", "agent", "askai_articles_agent", ""],
-             ["a3", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
-             ["o1", "tool", "Economy overview", "economy_overview"], ["d1", "tool", "Indicator details", "indicator_details"],
-             ["a4", "agent", "askai_composer_agent", ""],
-             ["v1", "review", "Numeric verifier", "Validation"], ["a5", "agent", "askai_followup_agent", ""],
-             ["f1", "fallback", "Out of scope", "Fallback"], ["f2", "fallback", "Not confirmed fallback", "Fallback"],
-             ["out", "output", "Answer", ""]]
+    nodes = [ENTRY, MEMORY, INTENT,
+             ["a1", "agent", FALLBACK_AGENT, ""], ["a2", "agent", ARTICLE_AGENT, ""],
+             ["a3", "agent", DATA_AGENT, ""], SERIES, OVERVIEW, DETAILS,
+             ["a4", "agent", COMPOSER_AGENT, ""],
+             CHECKER, ["a5", "agent", FOLLOWUP_AGENT, ""],
+             ["f1", "fallback", "Out of scope", "Fallback"], TEMPLATE,
+             DISPLAY]
     # the follow-up rewritten as a standalone question first (its own step: shown in the designer and the run)
     edges = [["in", "q1", "seq", "", ""], ["q1", "r1", "seq", "", ""],
              ["r1", "a1", "cond", COND_ABOUT, ""], ["r1", "a2", "cond", COND_ARTICLES, ""],
@@ -699,19 +764,18 @@ def wf_main() -> dict:
            "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": NOT_CONFIRMED_NP}
     pos = {"in": [8, 220], "q1": [104, 330], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [620, 260], "o1": [620, 360], "d1": [800, 260], "a4": [980, 260],
            "v1": [1160, 260], "a5": [1160, 340], "f1": [420, 400], "f2": [1160, 420], "out": [1360, 220]}
-    return {"n": "Ask AI", "purpose": "Answers ASK AI's questions: indicators, articles and questions about the assistant",
+    return {"n": WORKFLOW_NAME, "purpose": "Agent #1 of the ASK AI POC: reads the intent, routes to the articles or to Agent #2, composes and checks the answer",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing", nodes, edges, np_, pos)}
 
 
 def wf_combined() -> dict:
-    nodes = [["in", "entry", "Request", "Chat"], ["q1", "tool", "Question rewrite", "rewrite_question"], ["r1", "router", "Router", "Conditional"],
-             ["a1", "agent", "askai_data_agent", ""], ["s1", "tool", "Indicator series", "indicator_series"],
-             ["o1", "tool", "Economy overview", "economy_overview"], ["d1", "tool", "Indicator details", "indicator_details"],
-             ["a3", "agent", "askai_composer_agent", ""], ["v1", "review", "SCEAI", "Validation"],
-             ["a4", "agent", "askai_articles_agent", ""], ["a5", "agent", "askai_about_agent", ""],
-             ["ox", "agent", "askai_oxford_agent", ""], ["f4", "fallback", "Oxford unavailable", "Fallback"],
-             ["f2", "fallback", "SCEAI not confirmed", "Fallback"], ["f3", "fallback", "Out of scope", "Fallback"],
-             ["out", "output", "Answer", ""]]
+    nodes = [ENTRY, MEMORY, INTENT,
+             ["a1", "agent", DATA_AGENT, ""], SERIES, OVERVIEW, DETAILS,
+             ["a3", "agent", COMPOSER_AGENT, ""], CHECKER,
+             ["a4", "agent", ARTICLE_AGENT, ""], ["a5", "agent", FALLBACK_AGENT, ""],
+             ["ox", "agent", OXFORD_AGENT, ""], ["f4", "fallback", "Oxford unavailable", "Fallback"],
+             TEMPLATE, ["f3", "fallback", "Out of scope", "Fallback"],
+             DISPLAY]
     # the SCEAI edges into the answer come before Oxford's, so SCEAI's part is first.
     # Oxford starts after the router, not at the entry: SCEAI runs one KAP agent job at a time, and Oxford
     # submitted first held that slot while the SCEAI data step waited 5-18 s (its slow MCP tools). Now both
@@ -735,17 +799,17 @@ def wf_combined() -> dict:
            "f2": NOT_CONFIRMED_NP, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
     pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "s1": [620, 60], "o1": [620, 150], "d1": [800, 60], "a3": [980, 60], "v1": [1160, 60], "a4": [420, 160],
            "a5": [420, 250], "f3": [420, 340], "f2": [1160, 200], "ox": [420, 460], "f4": [860, 460], "out": [1360, 220]}
-    return {"n": "Ask AI combined", "purpose": "SCEAI's answer and Oxford Economics' view side by side",
+    return {"n": f"{WORKFLOW_NAME} · combined", "purpose": "Combined mode: SCEAI's branch and the Oxford branch run in parallel, the two answers side by side, never merged",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing · Parallel", nodes, edges, np_, pos)}
 
 
 def wf_oxford() -> dict:
-    nodes = [["in", "entry", "Request", "Chat"], ["ox", "agent", "askai_oxford_agent", ""],
-             ["f1", "fallback", "Oxford unavailable", "Fallback"], ["out", "output", "Answer", ""]]
+    nodes = [ENTRY, ["ox", "agent", OXFORD_AGENT, ""],
+             ["f1", "fallback", "Oxford unavailable", "Fallback"], DISPLAY]
     edges = [["in", "ox", "seq", "", ""], ["ox", "out", "seq", "", ""], ["ox", "f1", "fallback", "step fails", ""], ["f1", "out", "seq", "", ""]]
     np_ = {"ox": AGENT_NP, "f1": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT}}
     pos = {"in": [8, 120], "ox": [240, 120], "f1": [480, 240], "out": [720, 120]}
-    return {"n": "Ask AI Oxford", "purpose": "Oxford Economics' view only", "entry": "Chat", "evSets": [], "dis": None, "thr": {},
+    return {"n": f"{WORKFLOW_NAME} · Oxford", "purpose": "Oxford mode: Oxford Economics' view only, shown unchanged and not verified", "entry": "Chat", "evSets": [], "dis": None, "thr": {},
             "cfg": cfg("Sequential", nodes, edges, np_, pos)}
 
 
@@ -797,7 +861,7 @@ def ensure_workflow(api: Api, wf_id: str, spec: dict, publish: bool) -> str | No
 
 
 def ensure_workflows(api: Api, publish: bool) -> dict[str, str]:
-    step("7. Agent workflows (askai_workflow · askai_combined · askai_oxford)")
+    step(f"7. Agent workflows ({WORKFLOW_NAME}: askai_workflow · askai_combined · askai_oxford)")
     out = {}
     for wf_id, spec in (("askai_workflow", wf_main()), ("askai_combined", wf_combined()), ("askai_oxford", wf_oxford())):
         try:

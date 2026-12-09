@@ -11,7 +11,7 @@ spec = importlib.util.spec_from_file_location("setup_sceai_askai", ROOT / "scrip
 setup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(setup)
 
-AGENTS = ["askai_data_agent", "askai_composer_agent", "askai_articles_agent", "askai_about_agent", "askai_followup_agent", "askai_oxford_agent"]
+AGENTS = ["Economic Indicator Data Agent", "Composer Agent", "Article Agent", "Fallback Agent", "Follow-up Suggestions", "Oxford Economics Connector"]
 
 
 @pytest.mark.parametrize("build", [setup.wf_main, setup.wf_combined, setup.wf_oxford])
@@ -53,8 +53,8 @@ def test_agents_match_the_workflows():
     specs = setup.agent_specs(FakeApi())
     assert [s["name"] for s in specs] == AGENTS
     by = {s["name"]: s for s in specs}
-    assert by["askai_oxford_agent"]["allowed_tools"] == ["oxford_economic_analysis", "oxford_economic_data"]
-    assert "get_time_series" not in by["askai_data_agent"]["allowed_tools"]
+    assert by["Oxford Economics Connector"]["allowed_tools"] == ["oxford_economic_analysis", "oxford_economic_data"]
+    assert "get_time_series" not in by["Economic Indicator Data Agent"]["allowed_tools"]
     assert all(len(s["system_prompt"]) <= 8192 and len(s["collections"]) <= 2 for s in specs)
 
 
@@ -160,7 +160,7 @@ def test_only_agents_without_tools_run_on_the_platform():
     for build in (setup.wf_main, setup.wf_combined):
         cfg = build()["cfg"]
         direct = {n[2] for n in cfg["nodes"] if n[1] == "agent" and cfg["np"].get(n[0], {}).get("run") == "platform"}
-        assert direct == ({"askai_composer_agent", "askai_followup_agent", "askai_about_agent"} if build is setup.wf_main else {"askai_composer_agent", "askai_about_agent"})
+        assert direct == ({"Composer Agent", "Follow-up Suggestions", "Fallback Agent"} if build is setup.wf_main else {"Composer Agent", "Fallback Agent"})
         assert all(not specs[a]["allowed_tools"] and not specs[a]["collections"] for a in direct)
 
 
@@ -241,9 +241,56 @@ def test_the_workflows_have_no_did_you_mean_step():
     for build in (setup.wf_main, setup.wf_combined):
         cfg = build()["cfg"]
         assert not any(n[3] == "indicator_choice" for n in cfg["nodes"])
-        data = next(n[0] for n in cfg["nodes"] if n[2] == "askai_data_agent")
+        data = next(n[0] for n in cfg["nodes"] if n[2] == setup.DATA_AGENT)
         assert [data, "s1", "seq", "", ""] in cfg["edges"]
     assert "candidates" not in setup.COMPOSER_PROMPT
+
+
+def test_the_workflows_read_as_the_customer_document():
+    """9 Dec 2026, management: the workflow and the agents carry the names of "ASK AI POC - how it works"
+    (Figures 3 and 4). Agent #2 is one KAP agent; the rule steps are the platform's steps under the document's labels."""
+    assert [s["name"] for s in setup.agent_specs(type("A", (), {"kap_all": lambda self, p: []})())] == list(setup.AGENT_NAMES)
+    assert set(setup.RENAMED_FROM.values()) == {"askai_data_agent", "askai_composer_agent", "askai_articles_agent", "askai_about_agent", "askai_followup_agent", "askai_oxford_agent"}
+    main = setup.wf_main()
+    assert main["n"] == "ASK AI Orchestration Agent"
+    labels = {n[2] for n in main["cfg"]["nodes"]}
+    assert {"Request queue", "Conversation Memory", "Intent Agent", "Article Agent", "Economic Indicator Data Agent", "Data Retrieval and Calculation",
+            "Facts, Provenance, Chart", "Composer Agent", "Answer Checker", "Template Fallback", "Follow-up Suggestions", "Display Answers"} <= labels
+    # the same tools and kinds as before: only the words changed
+    subs = {n[2]: (n[1], n[3]) for n in main["cfg"]["nodes"]}
+    assert subs["Conversation Memory"] == ("tool", "rewrite_question") and subs["Data Retrieval and Calculation"] == ("tool", "indicator_series")
+    assert subs["Facts, Provenance, Chart"] == ("tool", "indicator_details") and subs["Answer Checker"] == ("review", "Validation")
+    assert subs["Intent Agent"] == ("router", "Conditional") and subs["Template Fallback"] == ("fallback", "Fallback")
+    combined = setup.wf_combined()
+    assert {"Oxford Economics Connector", "Answer Checker", "Template Fallback", "Display Answers"} <= {n[2] for n in combined["cfg"]["nodes"]}
+    assert combined["n"].startswith("ASK AI Orchestration Agent")
+
+
+def test_renaming_an_agent_keeps_it_and_its_prompt_history():
+    """An agent found under its old askai_* name is renamed in place (PATCH with the new name) and the platform's
+    prompt versions follow it; when KAP ignores the name, the agent is created under the new name instead."""
+    class Api:
+        def __init__(self, takes_name):
+            self.takes_name, self.calls = takes_name, []
+
+        def kap(self, method, path, body=None, params=None):
+            self.calls.append((method, path, body))
+            if method == "PATCH":
+                return {"id": "old", "name": body["name"] if self.takes_name else "askai_composer_agent"}
+            return {"id": "new", "name": body["name"]}
+
+        def plat(self, method, path, body=None, params=None):
+            self.calls.append((method, path, body))
+            return {}
+
+    spec = {"name": "Composer Agent", "type": "planner_and_executor", "system_prompt": "p", "allowed_tools": [], "collections": []}
+    api = Api(True)
+    setup.rename_agent(api, {"id": "old", "name": "askai_composer_agent"}, dict(spec))
+    assert [c[:2] for c in api.calls] == [("PATCH", "agents/old"), ("POST", "prompt-versions/askai_composer_agent/rename")]
+    assert api.calls[0][2]["name"] == "Composer Agent" and api.calls[1][2] == {"to": "Composer Agent"}
+    api = Api(False)
+    setup.rename_agent(api, {"id": "old", "name": "askai_composer_agent"}, dict(spec))
+    assert [c[:2] for c in api.calls] == [("PATCH", "agents/old"), ("POST", "agents")]
 
 
 def test_stream_check_reads_the_run_events(monkeypatch):
@@ -255,8 +302,8 @@ def test_stream_check_reads_the_run_events(monkeypatch):
     spec2.loader.exec_module(sc)
     body = (b'event: run\ndata: {"id": "r1", "status": "running"}\n\n'
             b": keep-alive\n\n"
-            b'event: delta\ndata: {"step": "a4", "label": "askai_composer_agent", "text": "Real GDP was "}\n\n'
-            b'event: delta\ndata: {"step": "a4", "label": "askai_composer_agent", "text": "736.6 Bn QAR in 2025."}\n\n'
+            b'event: delta\ndata: {"step": "a4", "label": "Composer Agent", "text": "Real GDP was "}\n\n'
+            b'event: delta\ndata: {"step": "a4", "label": "Composer Agent", "text": "736.6 Bn QAR in 2025."}\n\n'
             b'event: end\ndata: {"status": "succeeded"}\n\n'
             b'event: delta\ndata: {"text": "never read"}\n\n')
 

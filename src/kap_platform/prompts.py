@@ -21,7 +21,8 @@ from pydantic import BaseModel, Field
 from .config import Settings
 from .kap.client import KapClient
 
-AGENT = r"^[A-Za-z0-9_.-]{1,120}$"
+# a KAP agent's name; spaces since 9 Dec 2026 (the Ask AI agents carry the customer document's names, "Composer Agent")
+AGENT = r"^[A-Za-z0-9_.-][A-Za-z0-9_. -]{0,119}$"
 KEEP = 50  # versions kept per agent
 
 
