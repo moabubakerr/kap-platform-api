@@ -11,7 +11,7 @@ spec = importlib.util.spec_from_file_location("setup_sceai_askai", ROOT / "scrip
 setup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(setup)
 
-AGENTS = ["Economic_Indicator_Data_Agent", "Composer_Agent", "Article_Agent", "Fallback_Agent", "Follow_up_Suggestions", "Oxford_Economics_Connector"]
+AGENTS = ["Economic_Indicator_Data_Agent", "Composer_Agent", "Article_Agent", "Fallback_Agent", "Follow_up_Suggestions", "Oxford_Economics_Connector", "Reader_Agent"]
 
 
 @pytest.mark.parametrize("build", [setup.wf_main, setup.wf_combined, setup.wf_oxford])
@@ -56,6 +56,10 @@ def test_agents_match_the_workflows():
     assert by["Oxford_Economics_Connector"]["allowed_tools"] == ["oxford_economic_analysis", "oxford_economic_data"]
     assert "get_time_series" not in by["Economic_Indicator_Data_Agent"]["allowed_tools"]
     assert all(len(s["system_prompt"]) <= 8192 and len(s["collections"]) <= 2 for s in specs)
+    # "Read this for me" runs on demand: no tools, no collections, and no workflow step
+    assert by["Reader_Agent"]["allowed_tools"] == [] and by["Reader_Agent"]["collections"] == []
+    for build in (setup.wf_main, setup.wf_combined, setup.wf_oxford):
+        assert "Reader_Agent" not in {n[2] for n in build()["cfg"]["nodes"]}
 
 
 def test_oxford_tools_are_never_guessed():

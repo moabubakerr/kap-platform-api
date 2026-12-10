@@ -12,7 +12,8 @@ What it creates (through platform-api, which holds the tenant's KAP token):
     ingestion      a run per collection, then waits until the files are processed
     agents         the agents of the customer document "ASK AI POC - how it works" (AGENT_NAMES below):
                    Economic_Indicator_Data_Agent (Agent #2), Composer_Agent, Article_Agent, Fallback_Agent,
-                   Follow_up_Suggestions, Oxford_Economics_Connector (KAP allows only letters, digits and _)
+                   Follow_up_Suggestions, Oxford_Economics_Connector (KAP allows only letters, digits and _),
+                   and Reader_Agent ("Read this for me", on demand, not a workflow step)
   platform-api
     workflows      askai_workflow (ASK AI Orchestration Agent), askai_combined (SCEAI + Oxford), askai_oxford
     evaluation     test sets from samples/askai_poc/*.csv, one run per workflow
@@ -72,11 +73,12 @@ ARTICLE_AGENT = "Article_Agent"
 FALLBACK_AGENT = "Fallback_Agent"                 # greetings and questions about the assistant (the architect's table; not drawn in the customer's figures)
 FOLLOWUP_AGENT = "Follow_up_Suggestions"
 OXFORD_AGENT = "Oxford_Economics_Connector"
+READER_AGENT = "Reader_Agent"                     # "Read this for me": the answer again in plain language, on demand (not a workflow step)
 # the names the same agents had until 9 Dec 2026: an agent found under one of them is renamed, not recreated
 RENAMED_FROM = {DATA_AGENT: "askai_data_agent", COMPOSER_AGENT: "askai_composer_agent", ARTICLE_AGENT: "askai_articles_agent",
                 FALLBACK_AGENT: "askai_about_agent", FOLLOWUP_AGENT: "askai_followup_agent", OXFORD_AGENT: "askai_oxford_agent"}
-AGENT_NAMES = tuple(RENAMED_FROM)
-OUR_AGENTS = set(RENAMED_FROM) | set(RENAMED_FROM.values())
+AGENT_NAMES = tuple(RENAMED_FROM) + (READER_AGENT,)
+OUR_AGENTS = set(AGENT_NAMES) | set(RENAMED_FROM.values())
 WORKFLOW_NAME = "ASK AI Orchestration Agent"      # Agent #1: the workflow is the orchestration
 
 # ------------------------------------------------------------------ prompts
@@ -133,6 +135,12 @@ OXFORD_PROMPT = """You are ASK AI's Oxford Economics Connector: you answer quest
 - If the tools return nothing relevant, say you could not find it in Oxford Economics' data. Do not use outside knowledge.
 - To a greeting, thanks, or a question about yourself, reply in one or two sentences without calling a tool: you are ASK AI's Oxford Economics agent, you answer questions about Qatar's economy with Oxford Economics' data and forecasts, and invite a question (for example on GDP growth or inflation).
 - Answer in Arabic when the user's current message is in Arabic, otherwise in English: never in any other language or script. At most two short paragraphs."""
+
+READER_PROMPT = """You are ASK AI's Reader Agent: when a user presses "Read this for me", you retell an answer of ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI), in plain language for a general reader. You are given the user's question and the answer with its facts.
+- Say the same thing in everyday words: what the indicator is, what the figures mean, and what changed, as if explaining to someone who does not follow economics.
+- Keep every number, period, unit and source exactly as given; never round, convert, calculate or add a figure, a date or a forecast. If the answer has no figures, retell it without any.
+- Write in the language of the answer (Arabic or English), in short sentences, at most three short paragraphs; no headings, no bullet lists.
+- Do not add opinions, advice or facts that are not in the answer."""
 
 DOC_SUMMARY = ("Summarise this document in Markdown. Start with its reference and title. Keep every fact exactly as written: all names, roles, "
                "dates, figures, units, table rows (including empty or \"not yet reported\" values), decisions, risks and any control phrase. "
@@ -602,6 +610,7 @@ def agent_specs(api: Api) -> list[dict]:
         a(FALLBACK_AGENT, "Agent #1: greetings and questions about ASK AI", ABOUT_PROMPT, [], []),
         a(FOLLOWUP_AGENT, "Agent #1: up to three next questions, after the answer", FOLLOWUP_PROMPT, [], []),
         a(OXFORD_AGENT, "Agent #1: picks the Oxford Economics tool; the answer is shown unchanged, not verified", OXFORD_PROMPT, [], oxford_tools(api)),
+        a(READER_AGENT, "Read this for me: the answer again in plain language, with every figure unchanged; runs on demand, not in the workflow", READER_PROMPT, [], []),
     ]
 
 
