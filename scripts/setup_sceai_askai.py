@@ -13,7 +13,7 @@ What it creates (through platform-api, which holds the tenant's KAP token):
     agents         the agents of the customer document "ASK AI POC - how it works" (AGENT_NAMES below):
                    Economic_Indicator_Data_Agent (Agent #2), Composer_Agent, Article_Agent, Fallback_Agent,
                    Follow_up_Suggestions, Oxford_Economics_Connector (KAP allows only letters, digits and _),
-                   and Reader_Agent ("Read this for me", on demand, not a workflow step)
+                   and Reader_Agent ("Read this for me": after the Answer Checker, SCEAI path only)
   platform-api
     workflows      askai_workflow (ASK AI Orchestration Agent), askai_combined (SCEAI + Oxford), askai_oxford
     evaluation     test sets from samples/askai_poc/*.csv, one run per workflow
@@ -73,7 +73,7 @@ ARTICLE_AGENT = "Article_Agent"
 FALLBACK_AGENT = "Fallback_Agent"                 # greetings and questions about the assistant (the architect's table; not drawn in the customer's figures)
 FOLLOWUP_AGENT = "Follow_up_Suggestions"
 OXFORD_AGENT = "Oxford_Economics_Connector"
-READER_AGENT = "Reader_Agent"                     # "Read this for me": the answer again in plain language, on demand (not a workflow step)
+READER_AGENT = "Reader_Agent"                     # "Read this for me": the checked answer again in plain language (SCEAI path, after the checker)
 # the names the same agents had until 9 Dec 2026: an agent found under one of them is renamed, not recreated
 RENAMED_FROM = {DATA_AGENT: "askai_data_agent", COMPOSER_AGENT: "askai_composer_agent", ARTICLE_AGENT: "askai_articles_agent",
                 FALLBACK_AGENT: "askai_about_agent", FOLLOWUP_AGENT: "askai_followup_agent", OXFORD_AGENT: "askai_oxford_agent"}
@@ -136,10 +136,11 @@ OXFORD_PROMPT = """You are ASK AI's Oxford Economics Connector: you answer quest
 - To a greeting, thanks, or a question about yourself, reply in one or two sentences without calling a tool: you are ASK AI's Oxford Economics agent, you answer questions about Qatar's economy with Oxford Economics' data and forecasts, and invite a question (for example on GDP growth or inflation).
 - Answer in Arabic when the user's current message is in Arabic, otherwise in English: never in any other language or script. At most two short paragraphs."""
 
-READER_PROMPT = """You are ASK AI's Reader Agent: when a user presses "Read this for me", you retell an answer of ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI), in plain language for a general reader. You are given the user's question and the answer with its facts.
+READER_PROMPT = """You are ASK AI's Reader Agent ("Read this for me"): you retell an answer of ASK AI, the assistant of Qatar's Supreme Council for Economic Affairs and Investment (SCEAI), in plain language for a general reader. You are given the user's question and the checked answer from the earlier steps.
+Reply ONLY with one JSON object: {"reading": "..."}
 - Say the same thing in everyday words: what the indicator is, what the figures mean, and what changed, as if explaining to someone who does not follow economics.
 - Keep every number, period, unit and source exactly as given; never round, convert, calculate or add a figure, a date or a forecast. If the answer has no figures, retell it without any.
-- Write in the language of the answer (Arabic or English), in short sentences, at most three short paragraphs; no headings, no bullet lists.
+- Write in the language of the user's question (Arabic or English), in short sentences, at most three short paragraphs; no headings, no bullet lists, no Markdown.
 - Do not add opinions, advice or facts that are not in the answer."""
 
 DOC_SUMMARY = ("Summarise this document in Markdown. Start with its reference and title. Keep every fact exactly as written: all names, roles, "
@@ -610,7 +611,7 @@ def agent_specs(api: Api) -> list[dict]:
         a(FALLBACK_AGENT, "Agent #1: greetings and questions about ASK AI", ABOUT_PROMPT, [], []),
         a(FOLLOWUP_AGENT, "Agent #1: up to three next questions, after the answer", FOLLOWUP_PROMPT, [], []),
         a(OXFORD_AGENT, "Agent #1: picks the Oxford Economics tool; the answer is shown unchanged, not verified", OXFORD_PROMPT, [], oxford_tools(api)),
-        a(READER_AGENT, "Read this for me: the answer again in plain language, with every figure unchanged; runs on demand, not in the workflow", READER_PROMPT, [], []),
+        a(READER_AGENT, "Read this for me: the checked answer again in plain language, with every figure unchanged, alongside the answer", READER_PROMPT, [], []),
     ]
 
 
@@ -737,7 +738,10 @@ NOT_CONFIRMED_NP = {"action": "Return a template answer", "text": FALLBACK_TEXT,
 # The steps of the customer document's Figure 4 ("How the sub-agents call each other"), in the designer's words.
 # A platform step keeps its tool (the sub field); only its label is the document's. Steps the platform has no
 # equivalent for are not drawn: Source Attribution (the provenance travels inside the facts), Leak Guard (the
-# Oxford agent is given only the rewritten question), Reader Agent ("Read this for me" runs in the Ask AI app).
+# Oxford agent is given only the rewritten question). The Reader Agent ("Read this for me") runs after the Answer
+# Checker in the SCEAI path (10 Dec 2026): a plain-language retelling of the checked answer, as a JSON part
+# ({"reading": ...}) that Ask AI keeps apart from the answer text, like the follow-ups.
+READER_NP = {**PLATFORM_NP, "onErr": "Continue without this result"}   # optional: a failed retelling must not lose the answer
 ENTRY = ["in", "entry", "Request queue", "Chat"]
 MEMORY = ["q1", "tool", "Conversation Memory", "rewrite_question"]   # the follow-up as a standalone question, from the recent context
 INTENT = ["r1", "router", "Intent Agent", "Conditional"]            # intent by the model; its conditional paths are the Routing
@@ -754,7 +758,7 @@ def wf_main() -> dict:
              ["a1", "agent", FALLBACK_AGENT, ""], ["a2", "agent", ARTICLE_AGENT, ""],
              ["a3", "agent", DATA_AGENT, ""], SERIES, OVERVIEW, DETAILS,
              ["a4", "agent", COMPOSER_AGENT, ""],
-             CHECKER, ["a5", "agent", FOLLOWUP_AGENT, ""],
+             CHECKER, ["a5", "agent", FOLLOWUP_AGENT, ""], ["rd", "agent", READER_AGENT, ""],
              ["f1", "fallback", "Out of scope", "Fallback"], TEMPLATE,
              DISPLAY]
     # the follow-up rewritten as a standalone question first (its own step: shown in the designer and the run)
@@ -768,18 +772,19 @@ def wf_main() -> dict:
              # the facts: they run alongside the composer and the check, so the answer does not wait for them
              # (the answer's edge into "out" stays first)
              ["a3", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
-             ["v1", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
+             # the reader retells the checked answer alongside the Answer step (the answer's edge into "out" stays first)
+             ["v1", "out", "seq", "", ""], ["v1", "rd", "par", "", ""], ["a5", "out", "seq", "", ""], ["rd", "out", "seq", "", ""],
              ["a1", "out", "seq", "", ""], ["a2", "out", "seq", "", ""], ["f1", "out", "seq", "", ""], ["f2", "out", "seq", "", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["a2", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
              ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""], ["a4", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""]]
     np_ = {"r1": router_np({"about": "a1", "articles": "a2", "data": "a3", "overview": "o1", "other": "f1"}), "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a4": COMPOSER_NP,
            # suggestions are optional: a failed follow-up step must not lose the answer
-           "a5": {**PLATFORM_NP, "onErr": "Continue without this result"},
+           "a5": {**PLATFORM_NP, "onErr": "Continue without this result"}, "rd": READER_NP,
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
            "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": NOT_CONFIRMED_NP}
     pos = {"in": [8, 220], "q1": [104, 330], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [620, 260], "o1": [620, 360], "d1": [800, 260], "a4": [980, 260],
-           "v1": [1160, 260], "a5": [1160, 340], "f1": [420, 400], "f2": [1160, 420], "out": [1360, 220]}
+           "v1": [1160, 260], "a5": [1160, 340], "rd": [1340, 340], "f1": [420, 400], "f2": [1160, 420], "out": [1360, 220]}
     return {"n": WORKFLOW_NAME, "purpose": "Agent #1 of the ASK AI POC: reads the intent, routes to the articles or to Agent #2, composes and checks the answer",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing", nodes, edges, np_, pos)}
 
@@ -787,7 +792,7 @@ def wf_main() -> dict:
 def wf_combined() -> dict:
     nodes = [ENTRY, MEMORY, INTENT,
              ["a1", "agent", DATA_AGENT, ""], SERIES, OVERVIEW, DETAILS,
-             ["a3", "agent", COMPOSER_AGENT, ""], CHECKER,
+             ["a3", "agent", COMPOSER_AGENT, ""], CHECKER, ["rd", "agent", READER_AGENT, ""],
              ["a4", "agent", ARTICLE_AGENT, ""], ["a5", "agent", FALLBACK_AGENT, ""],
              ["ox", "agent", OXFORD_AGENT, ""], ["f4", "fallback", "Oxford unavailable", "Fallback"],
              TEMPLATE, ["f3", "fallback", "Out of scope", "Fallback"],
@@ -805,7 +810,8 @@ def wf_combined() -> dict:
              ["o1", "d1", "seq", "", ""], ["o1", "f2", "fallback", "step fails", ""],
              ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
              ["a1", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
-             ["v1", "out", "seq", "", ""], ["a4", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
+             # the reader retells SCEAI's checked answer (the SCEAI path only; Oxford's half is shown as it is)
+             ["v1", "out", "seq", "", ""], ["v1", "rd", "par", "", ""], ["rd", "out", "seq", "", ""], ["a4", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
              ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["ox", "out", "seq", "", ""], ["f4", "out", "seq", "", ""], ["ox", "f4", "fallback", "step fails", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""],
              ["a3", "f2", "fallback", "step fails", ""],
@@ -814,9 +820,9 @@ def wf_combined() -> dict:
            # Oxford down (its MCP server: ConnectError, McpError; 8 Dec 2026): say so in the Oxford half instead of dropping it
            # text_a5: the request was a greeting (the router chose the Fallback Agent): Oxford introduces itself
            "ox": {**AGENT_NP, "lang": "request"}, "f4": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT, "text_a5": OXFORD_GREETING_TEXT},
-           "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
+           "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"}, "rd": READER_NP,
            "f2": NOT_CONFIRMED_NP, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
-    pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "s1": [620, 60], "o1": [620, 150], "d1": [800, 60], "a3": [980, 60], "v1": [1160, 60], "a4": [420, 160],
+    pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "s1": [620, 60], "o1": [620, 150], "d1": [800, 60], "a3": [980, 60], "v1": [1160, 60], "rd": [1340, 60], "a4": [420, 160],
            "a5": [420, 250], "f3": [420, 340], "f2": [1160, 200], "ox": [420, 460], "f4": [860, 460], "out": [1360, 220]}
     return {"n": f"{WORKFLOW_NAME} · combined", "purpose": "Combined mode: SCEAI's branch and the Oxford branch run in parallel, the two answers side by side, never merged",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing · Parallel", nodes, edges, np_, pos)}

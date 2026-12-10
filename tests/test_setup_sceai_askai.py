@@ -56,10 +56,21 @@ def test_agents_match_the_workflows():
     assert by["Oxford_Economics_Connector"]["allowed_tools"] == ["oxford_economic_analysis", "oxford_economic_data"]
     assert "get_time_series" not in by["Economic_Indicator_Data_Agent"]["allowed_tools"]
     assert all(len(s["system_prompt"]) <= 8192 and len(s["collections"]) <= 2 for s in specs)
-    # "Read this for me" runs on demand: no tools, no collections, and no workflow step
+    # "Read this for me": no tools, no collections; retells the checked answer in the SCEAI path only
     assert by["Reader_Agent"]["allowed_tools"] == [] and by["Reader_Agent"]["collections"] == []
-    for build in (setup.wf_main, setup.wf_combined, setup.wf_oxford):
-        assert "Reader_Agent" not in {n[2] for n in build()["cfg"]["nodes"]}
+    assert "Reader_Agent" not in {n[2] for n in setup.wf_oxford()["cfg"]["nodes"]}
+
+
+@pytest.mark.parametrize("build", [setup.wf_main, setup.wf_combined])
+def test_reader_retells_the_checked_answer_alongside_it(build):
+    cfg = build()["cfg"]
+    assert [n for n in cfg["nodes"] if n[2] == "Reader_Agent"] == [["rd", "agent", "Reader_Agent", ""]]
+    assert [e[0] for e in cfg["edges"] if e[1] == "rd"] == ["v1"]  # after the Answer Checker: never a rejected answer
+    outs = [e[0] for e in cfg["edges"] if e[1] == "out"]
+    assert outs.index("v1") < outs.index("rd")  # the answer is the first part, the reading after it
+    assert "ox" not in cfg["np"] or not any(e[0] == "ox" and e[1] == "rd" for e in cfg["edges"])  # not on Oxford's half
+    assert cfg["np"]["rd"]["run"] == "platform" and cfg["np"]["rd"]["onErr"] == "Continue without this result"
+    assert '{"reading"' in setup.READER_PROMPT
 
 
 def test_oxford_tools_are_never_guessed():
@@ -164,7 +175,7 @@ def test_only_agents_without_tools_run_on_the_platform():
     for build in (setup.wf_main, setup.wf_combined):
         cfg = build()["cfg"]
         direct = {n[2] for n in cfg["nodes"] if n[1] == "agent" and cfg["np"].get(n[0], {}).get("run") == "platform"}
-        assert direct == ({"Composer_Agent", "Follow_up_Suggestions", "Fallback_Agent"} if build is setup.wf_main else {"Composer_Agent", "Fallback_Agent"})
+        assert direct == ({"Composer_Agent", "Follow_up_Suggestions", "Fallback_Agent", "Reader_Agent"} if build is setup.wf_main else {"Composer_Agent", "Fallback_Agent", "Reader_Agent"})
         assert all(not specs[a]["allowed_tools"] and not specs[a]["collections"] for a in direct)
 
 
