@@ -62,6 +62,28 @@ def test_agents_match_the_workflows():
 
 
 @pytest.mark.parametrize("build", [setup.wf_main, setup.wf_combined])
+def test_article_answer_is_checked_for_citations(build):
+    cfg = build()["cfg"]
+    article = next(n[0] for n in cfg["nodes"] if n[2] == "Article_Agent")
+    assert [e[1] for e in cfg["edges"] if e[0] == article and e[2] == "seq"] == ["c1"]  # never straight to the answer
+    assert cfg["np"]["c1"] == {"rt": "validate", "check": "Every statement has a citation", "onFail": "Use the fallback"}
+    assert ["c1", "out", "seq", "", ""] in cfg["edges"] and ["c1", "f2", "fallback", "failed", ""] in cfg["edges"]
+
+
+def test_combined_oxford_is_not_asked_an_unrelated_question():
+    """"Not about the economy" (f5): Oxford's step is skipped and its half answers "Oxford out of scope" (fo);
+    forecasts and other countries (f3) still go to Oxford."""
+    cfg = setup.wf_combined()["cfg"]
+    assert ["r1", "ox", "seq", "except f5", ""] in cfg["edges"]
+    assert graph.except_of(["r1", "ox", "seq", "except f5", ""]) == {"f5"}
+    conds = {e[1]: e[3] for e in cfg["edges"] if e[0] == "r1" and e[2] == "cond"}
+    assert conds["f3"] == setup.COND_FORECAST and conds["f5"] == setup.COND_UNRELATED
+    assert ["f5", "fo", "seq", "", ""] in cfg["edges"] and ["fo", "out", "seq", "", ""] in cfg["edges"]
+    assert cfg["np"]["fo"]["text"] == setup.OXFORD_SCOPE_TEXT and "oxford" in graph.label_of(next(n for n in cfg["nodes"] if n[0] == "fo")).lower()
+    assert "unrelated" in dict(setup.ROUTER_EXAMPLES).values() and cfg["np"]["r1"]["examples"].count("=> f5") == 3
+
+
+@pytest.mark.parametrize("build", [setup.wf_main, setup.wf_combined])
 def test_reader_retells_the_checked_answer_alongside_it(build):
     cfg = build()["cfg"]
     assert [n for n in cfg["nodes"] if n[2] == "Reader_Agent"] == [["rd", "agent", "Reader_Agent", ""]]
@@ -183,7 +205,7 @@ def test_oxford_queues_behind_the_sceai_data_step():
     """SCEAI runs one KAP agent job at a time: Oxford starts with the data step (after the router), and
     the data step comes first in the node list, so it is submitted to KAP first."""
     cfg = setup.wf_combined()["cfg"]
-    assert [(e[0], e[3]) for e in cfg["edges"] if e[1] == "ox"] == [("r1", "")]  # every question, greetings included (9 Dec 2026)
+    assert [(e[0], e[3]) for e in cfg["edges"] if e[1] == "ox"] == [("r1", "except f5")]  # every question but one about nothing economic (greetings included, 9 Dec 2026)
     order = [n[0] for n in cfg["nodes"]]
     assert order.index("a1") < order.index("ox")
 

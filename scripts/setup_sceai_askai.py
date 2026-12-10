@@ -182,6 +182,13 @@ COND_DATA = ("A question about SCEAI's economic indicators: a value, a period, a
 COND_OVERVIEW = ("A general question about how Qatar's economy is doing, did or performed overall, now or in a given year or quarter, naming no single indicator "
                  "(e.g. \"How is Qatar's economy doing?\", \"What about the economy in 2024?\", \"How was the economy in Q4 2025?\"). English or Arabic.")
 COND_OTHER = "Anything else: forecasts, other countries' data, unrelated topics."
+# combined mode (10 Dec 2026): Oxford answers forecasts and other countries, so SCEAI's "out of scope" is split in two:
+# what Oxford can answer, and what nobody answers (the Oxford step is skipped and its half says so)
+COND_FORECAST = "Forecasts, projections or outlooks for coming years, or other countries' and regions' economic data (Oxford Economics answers these)."
+COND_UNRELATED = "A topic unrelated to the economy and to SCEAI: sport, weather, recipes, jokes, coding, health, travel or personal matters."
+OXFORD_SCOPE_TEXT = ("ASK AI's Oxford Economics agent answers questions about the economy: growth, inflation, forecasts and other countries' data. "
+                     "That question is outside what it can answer.\n\n"
+                     "يجيب وكيل أكسفورد إيكونوميكس في ASK AI عن الأسئلة المتعلقة بالاقتصاد: النمو والتضخم والتوقعات وبيانات الدول الأخرى. هذا السؤال خارج نطاق ما يمكنه الإجابة عنه.")
 
 # The router's examples (question => path), English and Arabic: the cases it routed wrongly on 8 Dec 2026 among them
 # (the latest inflation rate sent out of scope, "how is the economy doing" sent to the articles). No figures: it routes only.
@@ -195,7 +202,8 @@ ROUTER_EXAMPLES = [
     ("How are non-oil exports doing?", "data"), ("How are exports outside oil and gas doing?", "data"), ("How is tourism doing?", "data"),
     ("Why did inflation fall?", "articles"), ("What has SCEAI written about tourism?", "articles"), ("ما هي أسباب ارتفاع التضخم؟", "articles"),
     ("How did stock markets react to the US tariffs?", "articles"), ("ماذا حدث لسعر صرف الدولار بعد الرسوم الجمركية؟", "articles"),
-    ("Who won the football match yesterday?", "other"), ("What is the weather in Doha?", "other"),
+    ("What is Qatar's GDP forecast for 2027?", "other"), ("What is Saudi Arabia's inflation rate?", "other"),
+    ("Who won the football match yesterday?", "unrelated"), ("What is the weather in Doha?", "unrelated"), ("اكتب لي قصيدة", "unrelated"),
 ]
 
 
@@ -749,6 +757,8 @@ SERIES = ["s1", "tool", "Data Retrieval and Calculation", "indicator_series"]   
 DETAILS = ["d1", "tool", "Facts, Provenance, Chart", "indicator_details"]      # the facts completed from the catalogue: Agent #2's result for Agent #1
 OVERVIEW = ["o1", "tool", "Economy overview", "economy_overview"]     # added after the document: "How is Qatar's economy doing?"
 CHECKER = ["v1", "review", "Answer Checker", "Validation"]           # numbers, language, quality
+CITATIONS = ["c1", "review", "Citation Checker", "Validation"]       # after the Article Agent: every statement names its article (10 Dec 2026)
+CITATION_NP = {"rt": "validate", "check": "Every statement has a citation", "onFail": "Use the fallback"}
 TEMPLATE = ["f2", "fallback", "Template Fallback", "Fallback"]       # answer built from the facts
 DISPLAY = ["out", "output", "Display Answers", ""]
 
@@ -758,7 +768,7 @@ def wf_main() -> dict:
              ["a1", "agent", FALLBACK_AGENT, ""], ["a2", "agent", ARTICLE_AGENT, ""],
              ["a3", "agent", DATA_AGENT, ""], SERIES, OVERVIEW, DETAILS,
              ["a4", "agent", COMPOSER_AGENT, ""],
-             CHECKER, ["a5", "agent", FOLLOWUP_AGENT, ""], ["rd", "agent", READER_AGENT, ""],
+             CHECKER, ["a5", "agent", FOLLOWUP_AGENT, ""], ["rd", "agent", READER_AGENT, ""], CITATIONS,
              ["f1", "fallback", "Out of scope", "Fallback"], TEMPLATE,
              DISPLAY]
     # the follow-up rewritten as a standalone question first (its own step: shown in the designer and the run)
@@ -774,16 +784,18 @@ def wf_main() -> dict:
              ["a3", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a4", "seq", "", ""], ["a3", "a5", "par", "", ""], ["a4", "v1", "seq", "", ""],
              # the reader retells the checked answer alongside the Answer step (the answer's edge into "out" stays first)
              ["v1", "out", "seq", "", ""], ["v1", "rd", "par", "", ""], ["a5", "out", "seq", "", ""], ["rd", "out", "seq", "", ""],
-             ["a1", "out", "seq", "", ""], ["a2", "out", "seq", "", ""], ["f1", "out", "seq", "", ""], ["f2", "out", "seq", "", ""],
+             # the article answer is checked for citations before it is shown
+             ["a2", "c1", "seq", "", ""], ["c1", "out", "seq", "", ""], ["c1", "f2", "fallback", "failed", ""],
+             ["a1", "out", "seq", "", ""], ["f1", "out", "seq", "", ""], ["f2", "out", "seq", "", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["a2", "f2", "fallback", "step fails", ""], ["a3", "f2", "fallback", "step fails", ""],
              ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""], ["a4", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""]]
-    np_ = {"r1": router_np({"about": "a1", "articles": "a2", "data": "a3", "overview": "o1", "other": "f1"}), "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a4": COMPOSER_NP,
+    np_ = {"r1": router_np({"about": "a1", "articles": "a2", "data": "a3", "overview": "o1", "other": "f1", "unrelated": "f1"}), "a1": PLATFORM_NP, "a2": AGENT_NP, "a3": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a4": COMPOSER_NP,
            # suggestions are optional: a failed follow-up step must not lose the answer
-           "a5": {**PLATFORM_NP, "onErr": "Continue without this result"}, "rd": READER_NP,
+           "a5": {**PLATFORM_NP, "onErr": "Continue without this result"}, "rd": READER_NP, "c1": CITATION_NP,
            "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"},
            "f1": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f2": NOT_CONFIRMED_NP}
-    pos = {"in": [8, 220], "q1": [104, 330], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "a3": [420, 260], "s1": [620, 260], "o1": [620, 360], "d1": [800, 260], "a4": [980, 260],
+    pos = {"in": [8, 220], "q1": [104, 330], "r1": [200, 220], "a1": [420, 40], "a2": [420, 140], "c1": [800, 140], "a3": [420, 260], "s1": [620, 260], "o1": [620, 360], "d1": [800, 260], "a4": [980, 260],
            "v1": [1160, 260], "a5": [1160, 340], "rd": [1340, 340], "f1": [420, 400], "f2": [1160, 420], "out": [1360, 220]}
     return {"n": WORKFLOW_NAME, "purpose": "Agent #1 of the ASK AI POC: reads the intent, routes to the articles or to Agent #2, composes and checks the answer",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing", nodes, edges, np_, pos)}
@@ -793,9 +805,9 @@ def wf_combined() -> dict:
     nodes = [ENTRY, MEMORY, INTENT,
              ["a1", "agent", DATA_AGENT, ""], SERIES, OVERVIEW, DETAILS,
              ["a3", "agent", COMPOSER_AGENT, ""], CHECKER, ["rd", "agent", READER_AGENT, ""],
-             ["a4", "agent", ARTICLE_AGENT, ""], ["a5", "agent", FALLBACK_AGENT, ""],
-             ["ox", "agent", OXFORD_AGENT, ""], ["f4", "fallback", "Oxford unavailable", "Fallback"],
-             TEMPLATE, ["f3", "fallback", "Out of scope", "Fallback"],
+             ["a4", "agent", ARTICLE_AGENT, ""], CITATIONS, ["a5", "agent", FALLBACK_AGENT, ""],
+             ["ox", "agent", OXFORD_AGENT, ""], ["f4", "fallback", "Oxford unavailable", "Fallback"], ["fo", "fallback", "Oxford out of scope", "Fallback"],
+             TEMPLATE, ["f3", "fallback", "Out of scope", "Fallback"], ["f5", "fallback", "Not about the economy", "Fallback"],
              DISPLAY]
     # the SCEAI edges into the answer come before Oxford's, so SCEAI's part is first.
     # Oxford starts after the router, not at the entry: SCEAI runs one KAP agent job at a time, and Oxford
@@ -805,25 +817,31 @@ def wf_combined() -> dict:
     # the follow-up rewritten as a standalone question first (its own step: shown in the designer and the run)
     # Oxford is asked every question, greetings and out-of-scope ones included (user decision, 9 Dec 2026: the
     # Oxford panel must always answer in Combined mode; "except a5" used to skip it for a greeting)
-    edges = [["in", "q1", "seq", "", ""], ["q1", "r1", "seq", "", ""], ["r1", "ox", "seq", "", ""],
+    # a question about nothing economic ("Not about the economy", f5): Oxford is not asked ("except f5"); its half answers
+    # "Oxford out of scope" (fo, after the Oxford step on the canvas) instead. Forecasts and other countries stay with Oxford (f3).
+    edges = [["in", "q1", "seq", "", ""], ["q1", "r1", "seq", "", ""], ["r1", "ox", "seq", "except f5", ""],
              ["r1", "a1", "cond", COND_DATA, ""], ["r1", "o1", "cond", COND_OVERVIEW, ""], ["r1", "a4", "cond", COND_ARTICLES, ""],
              ["o1", "d1", "seq", "", ""], ["o1", "f2", "fallback", "step fails", ""],
-             ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_OTHER, ""],
+             ["r1", "a5", "cond", COND_ABOUT, ""], ["r1", "f3", "cond", COND_FORECAST, ""], ["r1", "f5", "cond", COND_UNRELATED, ""],
              ["a1", "s1", "seq", "", ""], ["s1", "d1", "seq", "", ""], ["d1", "a3", "seq", "", ""], ["a3", "v1", "seq", "", ""],
              # the reader retells SCEAI's checked answer (the SCEAI path only; Oxford's half is shown as it is)
-             ["v1", "out", "seq", "", ""], ["v1", "rd", "par", "", ""], ["rd", "out", "seq", "", ""], ["a4", "out", "seq", "", ""], ["a5", "out", "seq", "", ""],
-             ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["ox", "out", "seq", "", ""], ["f4", "out", "seq", "", ""], ["ox", "f4", "fallback", "step fails", ""],
+             ["v1", "out", "seq", "", ""], ["v1", "rd", "par", "", ""], ["rd", "out", "seq", "", ""],
+             # the article answer is checked for citations before it is shown
+             ["a4", "c1", "seq", "", ""], ["c1", "out", "seq", "", ""], ["c1", "f2", "fallback", "failed", ""], ["a5", "out", "seq", "", ""],
+             ["f2", "out", "seq", "", ""], ["f3", "out", "seq", "", ""], ["f5", "out", "seq", "", ""], ["f5", "fo", "seq", "", ""],
+             ["ox", "out", "seq", "", ""], ["f4", "out", "seq", "", ""], ["fo", "out", "seq", "", ""], ["ox", "f4", "fallback", "step fails", ""],
              ["a1", "f2", "fallback", "step fails", ""], ["s1", "f2", "fallback", "step fails", ""], ["d1", "f2", "fallback", "step fails", ""],
              ["a3", "f2", "fallback", "step fails", ""],
              ["v1", "f2", "fallback", "failed", ""], ["a4", "f2", "fallback", "step fails", ""], ["a5", "f2", "fallback", "step fails", ""]]
-    np_ = {"r1": router_np({"about": "a5", "articles": "a4", "data": "a1", "overview": "o1", "other": "f3"}), "a1": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a3": COMPOSER_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
+    np_ = {"r1": router_np({"about": "a5", "articles": "a4", "data": "a1", "overview": "o1", "other": "f3", "unrelated": "f5"}), "a1": DATA_NP, "s1": SERIES_NP, "o1": OVERVIEW_NP, "d1": DETAILS_NP, "a3": COMPOSER_NP, "a4": AGENT_NP, "a5": PLATFORM_NP,
            # Oxford down (its MCP server: ConnectError, McpError; 8 Dec 2026): say so in the Oxford half instead of dropping it
            # text_a5: the request was a greeting (the router chose the Fallback Agent): Oxford introduces itself
            "ox": {**AGENT_NP, "lang": "request"}, "f4": {"action": "Return a template answer", "text": OXFORD_DOWN_TEXT, "text_a5": OXFORD_GREETING_TEXT},
-           "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"}, "rd": READER_NP,
-           "f2": NOT_CONFIRMED_NP, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}}
-    pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "s1": [620, 60], "o1": [620, 150], "d1": [800, 60], "a3": [980, 60], "v1": [1160, 60], "rd": [1340, 60], "a4": [420, 160],
-           "a5": [420, 250], "f3": [420, 340], "f2": [1160, 200], "ox": [420, 460], "f4": [860, 460], "out": [1360, 220]}
+           "fo": {"action": "Return a template answer", "text": OXFORD_SCOPE_TEXT},
+           "v1": {"rt": "validate", "check": "Numbers match the source data", "onFail": "Use the fallback", "rewrite": "1"}, "rd": READER_NP, "c1": CITATION_NP,
+           "f2": NOT_CONFIRMED_NP, "f3": {"action": "Return a template answer", "text": SCOPE_TEXT}, "f5": {"action": "Return a template answer", "text": SCOPE_TEXT}}
+    pos = {"in": [8, 220], "q1": [104, 300], "r1": [200, 160], "a1": [420, 60], "s1": [620, 60], "o1": [620, 150], "d1": [800, 60], "a3": [980, 60], "v1": [1160, 60], "rd": [1340, 60], "a4": [420, 160], "c1": [800, 160],
+           "a5": [420, 250], "f3": [420, 340], "f5": [420, 400], "f2": [1160, 200], "ox": [420, 500], "f4": [860, 500], "fo": [860, 580], "out": [1360, 220]}
     return {"n": f"{WORKFLOW_NAME} · combined", "purpose": "Combined mode: SCEAI's branch and the Oxford branch run in parallel, the two answers side by side, never merged",
             "entry": "Chat", "evSets": [], "dis": None, "thr": {}, "cfg": cfg("Conditional routing · Parallel", nodes, edges, np_, pos)}
 

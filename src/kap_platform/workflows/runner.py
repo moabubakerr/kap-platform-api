@@ -668,7 +668,10 @@ class Tick:
         p = self.p(nid)
         action = p.get("action") or "Return a template answer"
         failed = [s for s in self.steps.values() if s.status == "failed"]
-        routed = [s for s in self.steps.values() if s.kind == "router" and s.status == "done" and nid in (s.chosen or [])]
+        # the router sent the request here, directly or through the step before (an "Oxford out of scope"
+        # answer after the "Not about the economy" template)
+        before = {src for src, _, _ in ins}
+        routed = [s for s in self.steps.values() if s.kind == "router" and s.status == "done" and (nid in (s.chosen or []) or before & set(s.chosen or []))]
         reason = "; ".join(f"{s.label}: {s.note}" for s in failed) or (f"{routed[0].label} chose this path" if routed else "an earlier step failed")
         self.run_fields["fallback_used"] = True
         if action == "Return a template answer":
