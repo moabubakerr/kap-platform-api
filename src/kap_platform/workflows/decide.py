@@ -33,6 +33,8 @@ async def rewrite_question(model: Any, context: str, message: str) -> str:
         {"role": "system", "content": "You rewrite the user's current message as one standalone question that can be understood without the "
                                       "conversation: fill in what it refers to (the indicator, the period, the topic) from the earlier turns. "
                                       "Keep the user's language and wording otherwise; add no facts, figures or periods the user did not mean. "
+                                      "A request for a chart, graph, diagram or table (\"give me a chart\", \"show a diagram of how it changed\") "
+                                      "is about the indicator and periods just discussed: name them (\"Give me a chart of Real GDP in 2024 and 2025\"). "
                                       "If the message is already standalone, or is a greeting or thanks, return it unchanged. "
                                       "Reply with the question only."},
         {"role": "user", "content": f"CONVERSATION SO FAR:\n{context}\n\nCURRENT MESSAGE:\n{message}"},

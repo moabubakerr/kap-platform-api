@@ -237,6 +237,11 @@ def test_router_examples_point_at_its_paths(build):
     assert len(decide.examples_of(r1["examples"], options)) == len(setup.ROUTER_EXAMPLES)
     # the follow-up is rewritten by its own step, before the router (shown in the designer and the run)
     assert ["in", "q1", "seq", "", ""] in cfg["edges"] and ["q1", "r1", "seq", "", ""] in cfg["edges"] and "rewrite" not in r1
+    # 10 Dec 2026: a chart or diagram of an indicator is a data question, not out of scope
+    data = next(i + 1 for i, (_, cond) in enumerate(options) if cond == setup.COND_DATA)
+    assert "chart, graph, diagram" in setup.COND_DATA and "chart" in setup.DATA_PROMPT
+    charts = [(q, n) for q, n in decide.examples_of(r1["examples"], options) if "chart" in q.lower() or "diagram" in q.lower()]
+    assert len(charts) == 2 and all(n == data for _, n in charts)
 
 
 def test_regression_set_parses_and_runs_on_ask_ai_only():
